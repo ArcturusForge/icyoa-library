@@ -1,8 +1,8 @@
 // The Builds tab: every saved build, also of ICYOAs that are gone.
-import { allBuilds, asPictures, asText, contents, gameOf } from "./builds.js";
+import { allBuilds, asPictures, asText, bigPictureOf, contents, gameOf } from "./builds.js";
 import { isVisible } from "./categories.js";
 import * as library from "./library.js";
-import { ago, ask, copy, h, icon, keyed, saveFiles, share, sheet, toast } from "./ui.js";
+import { ago, ask, copy, h, icon, iconButton, keyed, openLayer, saveFiles, share, sheet, toast } from "./ui.js";
 
 const SORTS = {
   new: ["Newest", (a, b) => b.at - a.at],
@@ -64,7 +64,7 @@ async function openBuild(build, { cover, playBuild, findAgain }) {
     const from = fromOf(build);
     const game = gameOf(build);
     const ready = game && library.isReady(game);
-    const text = (pick) => details && pick.text && h("p", { className: "sub", style: "white-space:normal" }, pick.text);
+    const text = (pick) => details && pick.text && h("p", { className: "sub", style: "white-space:normal" }, pick.text.length > 700 ? `${pick.text.slice(0, 700)}…` : pick.text);
     return [
       h(
         "div",
@@ -110,12 +110,90 @@ async function openBuild(build, { cover, playBuild, findAgain }) {
           "div",
           { className: details ? "picks long" : "picks" },
           row.picks.map((pick) =>
-            h("div", { className: "pick" }, pick.image && h("img", { src: pick.image, alt: "", loading: "lazy" }), h("div", {}, h("p", {}, pick.title, pick.times > 1 && ` ×${pick.times}`), text(pick))),
+            h("button", { className: "pick", onclick: () => look(build, rows, pick) }, pick.image && h("img", { src: pick.image, alt: "", loading: "lazy" }), h("div", {}, h("p", {}, pick.title, pick.times > 1 && ` ×${pick.times}`), text(pick))),
           ),
         ),
       ]),
     ];
   });
+}
+
+// One pick on the whole screen. Swiping goes to the next one.
+function look(build, rows, first) {
+  const picks = rows.flatMap((row) => row.picks.map((pick) => ({ pick, row: row.title })));
+  const addresses = [];
+  let open = true;
+  const count = h("p", { className: "sub grow" });
+  const strip = h("div", { className: "reel" }, picks.map(({ pick, row }) => {
+    const image = pick.image && h("img", { src: pick.image, alt: pick.title });
+    const stage = h("div", { className: "stage" }, image);
+    const slide = h(
+      "section",
+      { className: image ? "slide" : "slide plain" },
+      image && stage,
+      h("div", { className: "words" }, h("h3", {}, row), h("h2", {}, pick.title, pick.times > 1 && ` ×${pick.times}`), pick.text && h("p", { className: "about" }, pick.text)),
+    );
+    // Tapping shows the picture alone and bigger, around the place that was tapped
+    image?.addEventListener("click", (event) => {
+      const box = image.getBoundingClientRect();
+      const x = (event.clientX - box.left) / box.width;
+      const y = (event.clientY - box.top) / box.height;
+      if (slide.classList.toggle("near")) {
+        const shape = image.naturalWidth / image.naturalHeight;
+        const fitted = Math.min(stage.clientWidth, stage.clientHeight * shape);
+        image.style.width = `${Math.max(stage.clientWidth, fitted * 2)}px`;
+        stage.scrollTo(x * image.offsetWidth - stage.clientWidth / 2, y * image.offsetHeight - stage.clientHeight / 2);
+      } else image.style.width = "";
+    });
+    return slide;
+  }));
+  const fetched = new Set();
+  const sharpen = async (i) => {
+    if (!picks[i] || fetched.has(i)) return;
+    fetched.add(i);
+    const blob = await bigPictureOf(build, picks[i].pick).catch(() => undefined);
+    if (!blob || !open) return;
+    const address = URL.createObjectURL(blob);
+    addresses.push(address);
+    // Swapped when it's ready, so nothing flashes
+    const ready = h("img", { src: address });
+    await ready.decode().catch(() => {});
+    const image = strip.children[i].querySelector("img");
+    if (image && ready.naturalWidth) image.src = address;
+  };
+  let at = -1;
+  const arrive = () => {
+    const now = Math.round(strip.scrollLeft / (strip.clientWidth || 1));
+    if (now === at) return;
+    at = now;
+    count.textContent = `${now + 1} of ${picks.length}`;
+    earlier.disabled = now === 0;
+    later.disabled = now === picks.length - 1;
+    for (const i of [now, now + 1, now - 1]) sharpen(i);
+  };
+  const go = (step) => strip.scrollTo({ left: (at + step) * strip.clientWidth, behavior: "smooth" });
+  const earlier = iconButton("back", "Previous pick", () => go(-1));
+  const later = iconButton("next", "Next pick", () => go(1));
+  const onKey = ({ key }) => {
+    if (key === "ArrowLeft") go(-1);
+    if (key === "ArrowRight") go(1);
+    if (key === "Escape") close();
+  };
+  const onTurn = () => strip.scrollTo(at * strip.clientWidth, 0);
+  strip.addEventListener("scroll", arrive, { passive: true });
+  addEventListener("keydown", onKey);
+  addEventListener("resize", onTurn);
+  const close = openLayer(
+    h("div", { className: "look", role: "dialog", ariaLabel: "Pick" }, h("div", { className: "row" }, count, picks.length > 1 && [earlier, later], iconButton("close", "Close", () => close())), strip),
+    () => {
+      open = false;
+      removeEventListener("keydown", onKey);
+      removeEventListener("resize", onTurn);
+      addresses.forEach((address) => URL.revokeObjectURL(address));
+    },
+  );
+  strip.scrollTo(picks.findIndex(({ pick }) => pick === first) * strip.clientWidth, 0);
+  arrive();
 }
 
 function edit(build, done) {

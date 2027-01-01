@@ -1,10 +1,13 @@
 // Playing a downloaded ICYOA. Picks are saved as they are made, and come back the next time.
-import { contents, keepBuild } from "./builds.js";
+import { isIncomplete, keepBuild } from "./builds.js";
 import * as library from "./library.js";
 import { ago, ask, closeLayer, copy, h, icon, iconButton, openLayer, share, sheet, toast } from "./ui.js";
 
 const MAX_UNDO = 40;
 const plain = (html) => new DOMParser().parseFromString(html ?? "", "text/html").body.textContent.replace(/\s+/g, " ").trim();
+// The same, but with its line breaks
+const prose = (html) =>
+  (html ?? "").split(/<br\s*\/?>|<\/(?:p|div|li|h\d)>|\n/i).map(plain).join("\n").replace(/\n{3,}/g, "\n\n").trim();
 
 // Starts where the user left off, or with `build`
 export async function play(game, build) {
@@ -82,7 +85,7 @@ export async function play(game, build) {
     ready = true;
     state.textContent = code ? "Picks restored" : "Picks save by themselves";
     // A build from before it kept its contents, or from a pasted code
-    if (build && !build.auto && !(await contents(build))) await keepBuild(game, build, picks(), library.coverOf(game));
+    if (build && !build.auto && (await isIncomplete(build, picks()))) await keepBuild(game, build, picks(), library.coverOf(game));
     build = undefined;
     undoButton.disabled = history.length === 0;
   }
@@ -139,7 +142,7 @@ export async function play(game, build) {
       const add = (thing) =>
         chosen.push({
           title: plain(thing.title) || "Untitled",
-          text: plain(thing.text).slice(0, 700),
+          text: prose(thing.text).slice(0, 6000),
           times: thing.multipleUseVariable > 1 ? thing.multipleUseVariable : 1,
           image: thing.image || undefined,
         });

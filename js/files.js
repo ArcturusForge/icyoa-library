@@ -133,8 +133,17 @@ export async function makeBackup({ downloads, settings, onProgress, only }) {
     const cover = game.hasCover && (await covers.match(library.fileKey(game, "").replace("/play/", "/cover/").slice(0, -1)));
     if (cover) await zip.add(`covers/${game.id}`, await cover.blob());
   }
+  for (const { id, big = 0 } of snapshots) {
+    for (let i = 0; i < big; i++) {
+      const picture = await (await library.bigPictures()).match(library.bigPicture(id, i));
+      if (picture) await zip.add(`builds/${id}/${i}`, await picture.blob());
+    }
+  }
   return zip.finish();
 }
+
+// Only SVG needs its type, browsers recognize the others
+const typeOfPicture = async (blob) => (/<svg|<\?xml/i.test(await blob.slice(0, 300).text()) ? "image/svg+xml" : "image/jpeg");
 
 async function restoreBackup(files) {
   const data = JSON.parse(await (await files.get("icyoa-library.json")()).text());
@@ -175,7 +184,14 @@ async function restoreBackup(files) {
     const mine = await db.get("builds", id);
     if (!game || mine?.at >= build.at) continue;
     await db.put("builds", { ...build, id, game });
-    if (snapshots.has(build.id)) await db.put("snapshots", { ...snapshots.get(build.id), id });
+    const snapshot = snapshots.get(build.id);
+    if (!snapshot) continue;
+    await db.put("snapshots", { ...snapshot, id });
+    for (let i = 0; i < (snapshot.big ?? 0); i++) {
+      const picture = await files.get(`builds/${build.id}/${i}`)?.();
+      const type = picture && (await typeOfPicture(picture));
+      if (picture) await (await library.bigPictures()).put(library.bigPicture(id, i), new Response(picture, { headers: { "content-type": type } }));
+    }
   }
   // Categories that exist here keep their own name
   const settings = (await db.getValue("settings")) ?? {};

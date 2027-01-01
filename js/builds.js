@@ -1,6 +1,7 @@
-// Builds that can be looked at without their ICYOA. Each one keeps its own text and small pictures.
+// Builds that can be looked at without their ICYOA. Each one keeps its own text, small pictures for
+// the overview, and big ones for looking at a single pick.
 import * as db from "./db.js";
-import { games, newId, saveBuild } from "./library.js";
+import { bigPictures, bigPicture, games, newId, saveBuild } from "./library.js";
 
 const loadImage = (src) =>
   new Promise((resolve, reject) => {
@@ -10,7 +11,7 @@ const loadImage = (src) =>
     image.src = src;
   });
 
-async function shrink(src, width) {
+async function shrink(src, width, tallest = width * 2, encode = (canvas) => canvas.toDataURL("image/jpeg", 0.8)) {
   try {
     const image = await loadImage(src);
     if (!image.naturalWidth) return undefined;
@@ -18,15 +19,37 @@ async function shrink(src, width) {
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
     // Very tall pictures only keep their top
-    canvas.height = Math.max(1, Math.min(Math.round(image.naturalHeight * scale), width * 2));
+    canvas.height = Math.max(1, Math.min(Math.round(image.naturalHeight * scale), tallest));
     const context = canvas.getContext("2d");
     context.fillStyle = "#221c2f";
     context.fillRect(0, 0, canvas.width, canvas.height);
     context.drawImage(image, 0, 0, canvas.width, image.naturalHeight * scale);
-    return canvas.toDataURL("image/jpeg", 0.8);
+    return await encode(canvas);
   } catch {
     // Gone, or from a site that doesn't let apps copy its pictures
     return undefined;
+  }
+}
+
+const LIGHT = 700_000;
+
+// The picture as it is, unless it's heavy
+async function keepBig(address, src) {
+  try {
+    const response = await fetch(src);
+    let blob = response.ok ? await response.blob() : undefined;
+    if (!blob?.size || /^text\//.test(blob.type)) return false;
+    if (blob.size > LIGHT && !/gif|svg/.test(blob.type)) {
+      const own = URL.createObjectURL(blob);
+      const toBlob = (canvas) => new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
+      const smaller = await shrink(own, 1400, 8000, toBlob);
+      URL.revokeObjectURL(own);
+      if (smaller && smaller.size < blob.size) blob = smaller;
+    }
+    await (await bigPictures()).put(address, new Response(blob, { headers: { "content-type": blob.type } }));
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -48,20 +71,42 @@ export async function keepBuild(game, build, rows, coverSource) {
       return { ...pick, image };
     }),
   }));
-  await db.put("snapshots", { id, rows: list.map((row) => ({ ...row, picks: row.picks.map((p) => ({ ...p, image: undefined })) })) });
-  for (const source of sources.keys()) sources.set(source, await shrink(source, 360));
+  const before = await db.get("snapshots", id);
+  if (!before) await db.put("snapshots", { id, rows: list.map((row) => ({ ...row, picks: row.picks.map((p) => ({ ...p, image: undefined })) })) });
+  let n = 0;
+  for (const source of sources.keys()) {
+    const big = (await keepBig(bigPicture(id, n), source)) ? n : undefined;
+    sources.set(source, { image: await shrink(source, 360), big });
+    n++;
+  }
   const cover = coverSource && (await shrink(new URL(coverSource, location.href).href, 200));
   // Deleted or renamed in the meantime
   const now = await db.get("builds", id);
-  if (!now) return full;
-  for (const row of list) for (const pick of row.picks) pick.image = sources.get(pick.image);
-  await db.put("snapshots", { id, rows: list });
+  if (!now) {
+    for (let i = 0; i < n; i++) await (await bigPictures()).delete(bigPicture(id, i));
+    return full;
+  }
+  for (const row of list) for (const pick of row.picks) Object.assign(pick, { image: undefined, ...sources.get(pick.image) });
+  await db.put("snapshots", { id, rows: list, big: n });
   const done = { ...now, from: { ...now.from, cover } };
   await db.put("builds", done);
   return done;
 }
 
 export const contents = (build) => db.get("snapshots", build.id);
+
+// Without contents, or from before the big pictures were kept. Something that looks different now,
+// because the ICYOA changed, stays as it was.
+export async function isIncomplete(build, rows) {
+  const snapshot = await contents(build);
+  const names = (list) => JSON.stringify(list.map((row) => row.picks.map(({ title }) => title)));
+  return !snapshot || (snapshot.big === undefined && names(snapshot.rows) === names(rows));
+}
+
+export async function bigPictureOf(build, pick) {
+  const found = pick.big !== undefined && (await (await bigPictures()).match(bigPicture(build.id, pick.big)));
+  return found ? found.blob() : undefined;
+}
 
 export async function allBuilds() {
   return (await db.all("builds")).filter((build) => !build.auto);

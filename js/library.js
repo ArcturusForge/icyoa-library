@@ -119,5 +119,10 @@ export const saveBuild = async (game, build) => {
 };
 export async function removeBuild(build) {
   await db.remove("builds", build.id);
+  const big = (await db.get("snapshots", build.id))?.big ?? 0;
   await db.remove("snapshots", build.id);
+  for (let i = 0; i < big; i++) await (await bigPictures()).delete(bigPicture(build.id, i));
 }
+
+export const bigPictures = () => caches.open("builds");
+export const bigPicture = (id, n) => new URL(`build/${encodeURIComponent(id)}/${n}`, location.href).href;

@@ -18,6 +18,7 @@ const PATHS = {
   settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 9.5v-5M9 19.5v-5",
   close: "M6 6l12 12M18 6 6 18",
   back: "M14.5 5 8 12l6.5 7",
+  next: "M9.5 5 16 12l-6.5 7",
   plus: "M12 5v14M5 12h14",
   more: "M5 12h.01M12 12h.01M19 12h.01",
   undo: "M9 5 4.5 9.5 9 14M5 9.5h9a5 5 0 0 1 0 10h-3",
