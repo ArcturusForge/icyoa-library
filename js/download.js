@@ -161,14 +161,19 @@ async function forgetParts(game, cache) {
 // app gets closed, the download goes on from the last part.
 async function fetchInParts(game, cache, url, signal) {
   const parts = [];
-  for (let part; (part = await cache.match(partKey(game, parts.length))); ) parts.push(await part.blob());
+  let whole = 0; // its size, once known
+  for (let part; (part = await cache.match(partKey(game, parts.length))); ) {
+    whole = Number(part.headers.get("x-whole"));
+    parts.push(await part.blob());
+  }
   const stored = () => parts.reduce((sum, { size }) => sum + size, 0);
   const keep = async (chunks) => {
     const key = partKey(game, parts.length);
-    await cache.put(key, new Response(new Blob(chunks)));
+    await cache.put(key, new Response(new Blob(chunks), { headers: { "x-whole": whole } }));
     parts.push(await (await cache.match(key)).blob());
   };
 
+  if (whole > 0 && stored() === whole) return new Blob(parts);
   for (let failures = 0; ; ) {
     const from = stored();
     let waiting = [];
@@ -190,6 +195,7 @@ async function fetchInParts(game, cache, url, signal) {
       const start = stored();
       const total = start + Number(response.headers.get("content-length"));
       const known = total > start;
+      whole = known ? total : 0;
       const reader = response.body.getReader();
       for (;;) {
         const { done, value } = await reader.read();

@@ -12,6 +12,25 @@ function crc32(bytes) {
 
 const view = async (blob) => new DataView(await blob.arrayBuffer());
 
+// Stops at the known size, because browsers refuse everything when a few stray bytes follow the data
+async function inflate(data, size) {
+  const reader = data.stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader();
+  const chunks = [];
+  let have = 0;
+  try {
+    while (have < size) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      have += value.byteLength;
+    }
+  } catch (error) {
+    if (have < size) throw error;
+  }
+  reader.cancel().catch(() => {});
+  return new Blob(chunks);
+}
+
 export async function readZip(blob) {
   const tail = await view(blob.slice(Math.max(0, blob.size - 65_557)));
   let end = tail.byteLength - 22;
@@ -36,6 +55,7 @@ export async function readZip(blob) {
     const flags = index.getUint16(at + 8, true);
     const method = index.getUint16(at + 10, true);
     let packed = index.getUint32(at + 20, true);
+    let full = index.getUint32(at + 24, true);
     const nameSize = index.getUint16(at + 28, true);
     let offset = index.getUint32(at + 42, true);
     const name = new TextDecoder().decode(new Uint8Array(index.buffer, at + 46, nameSize)).replaceAll("\\", "/");
@@ -44,7 +64,7 @@ export async function readZip(blob) {
       if (index.getUint16(e, true) !== 1) continue;
       let field = e + 4;
       const next = () => Number(index.getBigUint64((field += 8) - 8, true));
-      if (index.getUint32(at + 24, true) === 0xffffffff) next();
+      if (full === 0xffffffff) full = next();
       if (packed === 0xffffffff) packed = next();
       if (offset === 0xffffffff) offset = next();
       break;
@@ -58,7 +78,9 @@ export async function readZip(blob) {
       const data = blob.slice(from, from + packed);
       if (method === 0) return data;
       if (method !== 8) throw new Error("This zip file uses an unusual compression");
-      return new Response(data.stream().pipeThrough(new DecompressionStream("deflate-raw"))).blob();
+      return inflate(data, full).catch((error) => {
+        throw new Error(`"${name}" in the zip file can't be unpacked (${error.message}, ${packed} of ${full} bytes)`);
+      });
     });
   }
   return files;

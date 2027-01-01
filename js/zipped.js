@@ -21,8 +21,13 @@ export async function findInZip(files, base = LOCAL, signal) {
         /\.json$/i.test(b) - /\.json$/i.test(a) ||
         depth(a) - depth(b),
     );
+  let failure;
   for (const name of candidates.slice(0, 30)) {
-    const content = await (await files.get(name)()).text();
+    const content = await files
+      .get(name)()
+      .then((file) => file.text())
+      .catch((error) => void (failure ??= error));
+    if (content === undefined) continue;
     const data = /\.json$/i.test(name) ? parseProject(content) : findInScript(content);
     if (!data) continue;
     let folder = name.slice(0, name.lastIndexOf("/") + 1);
@@ -38,5 +43,6 @@ export async function findInZip(files, base = LOCAL, signal) {
     };
     return { data, base, size: content.length, read };
   }
+  if (failure) throw failure;
   return undefined;
 }
