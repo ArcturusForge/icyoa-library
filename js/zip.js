@@ -17,20 +17,38 @@ export async function readZip(blob) {
   let end = tail.byteLength - 22;
   while (end >= 0 && tail.getUint32(end, true) !== 0x06054b50) end--;
   if (end < 0) throw new Error("This isn't a zip file, or it's damaged");
-  const count = tail.getUint16(end + 10, true);
-  const size = tail.getUint32(end + 12, true);
-  const start = tail.getUint32(end + 16, true);
-  if (start === 0xffffffff || count === 0xffff) throw new Error("This zip file is too big to open here");
+  let count = tail.getUint16(end + 10, true);
+  let size = tail.getUint32(end + 12, true);
+  let start = tail.getUint32(end + 16, true);
+  if (start === 0xffffffff || size === 0xffffffff || count === 0xffff) {
+    // The big version of the format. Some programs use it for small files as well.
+    if (end < 20 || tail.getUint32(end - 20, true) !== 0x07064b50) throw new Error("This zip file is damaged");
+    const at = Number(tail.getBigUint64(end - 12, true));
+    const big = await view(blob.slice(at, at + 56));
+    count = Number(big.getBigUint64(32, true));
+    size = Number(big.getBigUint64(40, true));
+    start = Number(big.getBigUint64(48, true));
+  }
 
   const index = await view(blob.slice(start, start + size));
   const files = new Map();
   for (let at = 0, i = 0; i < count; i++) {
     const flags = index.getUint16(at + 8, true);
     const method = index.getUint16(at + 10, true);
-    const packed = index.getUint32(at + 20, true);
+    let packed = index.getUint32(at + 20, true);
     const nameSize = index.getUint16(at + 28, true);
-    const offset = index.getUint32(at + 42, true);
+    let offset = index.getUint32(at + 42, true);
     const name = new TextDecoder().decode(new Uint8Array(index.buffer, at + 46, nameSize)).replaceAll("\\", "/");
+    const extras = at + 46 + nameSize;
+    for (let e = extras; e + 4 <= extras + index.getUint16(at + 30, true); e += 4 + index.getUint16(e + 2, true)) {
+      if (index.getUint16(e, true) !== 1) continue;
+      let field = e + 4;
+      const next = () => Number(index.getBigUint64((field += 8) - 8, true));
+      if (index.getUint32(at + 24, true) === 0xffffffff) next();
+      if (packed === 0xffffffff) packed = next();
+      if (offset === 0xffffffff) offset = next();
+      break;
+    }
     at += 46 + nameSize + index.getUint16(at + 30, true) + index.getUint16(at + 32, true);
     if (name.endsWith("/") || /(^|\/)(__MACOSX|\.DS_Store)/.test(name)) continue;
     files.set(name, async () => {

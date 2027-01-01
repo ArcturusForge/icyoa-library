@@ -2,7 +2,7 @@
 // interrupted download goes on where it stopped.
 import { savedCopy } from "./catalog.js";
 import * as library from "./library.js";
-import { BlockedError, HttpError, OfflineError, canRead, load, loadPicture } from "./net.js";
+import { BlockedError, ConnectionError, HttpError, OfflineError, canRead, isConnectionError, load, loadPicture } from "./net.js";
 import { eachFile, extensionOf, findProject, folderOf } from "./project.js";
 import { readZip } from "./zip.js";
 import { findInZip } from "./zipped.js";
@@ -73,7 +73,7 @@ async function next() {
             ? "Waiting for a connection"
             : full
               ? "Your device has no space left for this"
-              : error instanceof TypeError
+              : isConnectionError(error)
                 ? "Couldn't reach the site"
                 : error.message,
         },
@@ -112,7 +112,7 @@ async function download(game, signal) {
     const found = await findWithFallback(game, cache, signal);
     result = await storeProject(game, cache, found, found.read ?? ((url) => load(url, { signal })), signal);
     result.copyFrom = found.copyFrom;
-    await cache.delete(library.fileKey(game, "zip"));
+    await forgetParts(game, cache);
   }
   signal.throwIfAborted();
   if (result.source?.endsWith(".json")) {
@@ -150,31 +150,83 @@ async function findWithFallback(game, cache, signal) {
   return readCopy(game, cache, copy, signal);
 }
 
-async function readCopy(game, cache, { zip, date }, signal) {
-  const key = library.fileKey(game, "zip");
-  if (!(await cache.match(key))) {
-    report(game, { text: "Waiting for the Internet Archive" });
-    const response = await load(zip, { signal });
-    const length = Number(response.headers.get("content-length"));
-    let bytes = 0;
-    const counter = new TransformStream({
-      transform(chunk, controller) {
-        bytes += chunk.byteLength;
-        const part = length ? `${Math.min(99, Math.floor((bytes / length) * 100))}% of ${Math.ceil(length / 1e6)} MB` : `${Math.ceil(bytes / 1e6)} MB`;
-        report(game, { text: `Getting the saved copy, ${part}`, share: length ? bytes / length : undefined });
-        controller.enqueue(chunk);
-      },
-    });
-    // Straight to storage, because some are bigger than what a phone likes to keep in memory
-    await cache.put(key, new Response(response.body.pipeThrough(counter)));
-    if (length && bytes < length) {
-      await cache.delete(key);
-      throw new TypeError("The download stopped halfway");
+const PART = 2_000_000;
+const partKey = (game, i) => library.fileKey(game, `zip/${i}`);
+
+async function forgetParts(game, cache) {
+  for (let i = 0; await cache.delete(partKey(game, i)); i++);
+}
+
+// Big files go straight to storage in parts, which saves memory. When the connection breaks or the
+// app gets closed, the download goes on from the last part.
+async function fetchInParts(game, cache, url, signal) {
+  const parts = [];
+  for (let part; (part = await cache.match(partKey(game, parts.length))); ) parts.push(await part.blob());
+  const stored = () => parts.reduce((sum, { size }) => sum + size, 0);
+  const keep = async (chunks) => {
+    const key = partKey(game, parts.length);
+    await cache.put(key, new Response(new Blob(chunks)));
+    parts.push(await (await cache.match(key)).blob());
+  };
+
+  for (let failures = 0; ; ) {
+    const from = stored();
+    let waiting = [];
+    let size = 0;
+    try {
+      report(game, { text: "Waiting for the Internet Archive" });
+      let response;
+      try {
+        response = await load(url, { signal, ...(from > 0 && { headers: { range: `bytes=${from}-` } }) });
+      } catch (error) {
+        if (from > 0 && error instanceof HttpError && error.status === 416) return new Blob(parts);
+        throw error;
+      }
+      if (from > 0 && response.status !== 206) {
+        // It starts from the beginning again
+        await forgetParts(game, cache);
+        parts.length = 0;
+      }
+      const start = stored();
+      const total = start + Number(response.headers.get("content-length"));
+      const known = total > start;
+      const reader = response.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        waiting.push(value);
+        size += value.byteLength;
+        const have = stored() + size;
+        const text = known
+          ? `${Math.min(99, Math.floor((have / total) * 100))}% of ${Math.ceil(total / 1e6)} MB`
+          : `${Math.ceil(have / 1e6)} MB`;
+        report(game, { text: `Getting the saved copy, ${text}`, share: known ? have / total : undefined });
+        if (size >= PART) {
+          await keep(waiting);
+          waiting = [];
+          size = 0;
+        }
+      }
+      if (size > 0) await keep(waiting);
+      if (known && stored() < total) throw new ConnectionError("The download stopped halfway");
+      return new Blob(parts);
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!isConnectionError(error)) throw error;
+      if (size > 0) await keep(waiting);
+      failures = stored() > from ? 0 : failures + 1;
+      if (failures >= 4) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 1000 * 2 ** failures));
+      signal.throwIfAborted();
     }
   }
+}
+
+async function readCopy(game, cache, { zip, date }, signal) {
+  const blob = await fetchInParts(game, cache, zip, signal);
   report(game, { text: "Unpacking", share: undefined });
-  const files = await readZip(await (await cache.match(key)).blob()).catch(async (error) => {
-    await cache.delete(key);
+  const files = await readZip(blob).catch(async (error) => {
+    await forgetParts(game, cache);
     throw error;
   });
   const found = await findInZip(files, folderOf(game.url), signal);

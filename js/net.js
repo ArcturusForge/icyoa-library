@@ -5,6 +5,11 @@ export const setRelay = (url) => (relay = url.trim());
 
 export class BlockedError extends Error {}
 export class OfflineError extends Error {}
+export class ConnectionError extends TypeError {}
+// Connections that break halfway only differ from other errors in their words
+export const isConnectionError = (error) =>
+  error instanceof ConnectionError ||
+  (error instanceof TypeError && /network|load failed|failed to fetch|connection/i.test(error.message));
 export class HttpError extends Error {
   constructor(status, url) {
     super(status === 404 ? "File not found" : `The site answered with error ${status}`);
@@ -27,7 +32,7 @@ async function attempt(address, options) {
     } catch (error) {
       if (error.name === "AbortError") throw error;
       if (!navigator.onLine) throw new OfflineError("You're offline");
-      if (tries >= 1) throw error;
+      if (tries >= 1) throw new ConnectionError(error.message);
     }
     if (response?.ok) return response;
     if (response && response.status < 500 && response.status !== 429) {
