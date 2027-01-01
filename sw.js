@@ -1,5 +1,5 @@
 // Serves the app and the downloaded ICYOAs, also without a connection.
-const VERSION = "7d428b140f";
+const VERSION = "e29d761e95";
 const FILES = [
   "app.css",
   "icons/180.png",
@@ -10,6 +10,7 @@ const FILES = [
   "js/db.js",
   "js/download.js",
   "js/files.js",
+  "js/index.js",
   "js/library.js",
   "js/main.js",
   "js/net.js",
@@ -17,6 +18,7 @@ const FILES = [
   "js/project.js",
   "js/ui.js",
   "js/zip.js",
+  "js/zipped.js",
   "manifest.webmanifest",
   "player/css/app.BZo1GyIM.css",
   "player/css/bootstrap.min.css",

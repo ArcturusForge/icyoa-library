@@ -11,7 +11,7 @@ Open https://arcturusforge.github.io/icyoa-library/ and then
 
 ## What it does
 
-- Searches the catalogue of [cyoa.cafe](https://cyoa.cafe) with filters for tags, length, type and rating. It also works offline.
+- Searches [cyoa.cafe](https://cyoa.cafe) and the community's [Interactive CYOA index](https://docs.google.com/spreadsheets/d/1jxBbWB08myhD8YXePPifsWQG3JH2qZtBs9Y5yYcqE7g), which is mostly Neocities, with filters for tags, length, type and rating. It also works offline.
 - Downloads ICYOAs with their pictures, continues after an interruption, and finds updates.
 - Plays them offline. Picks save by themselves, with undo and as many named builds as you like.
 - Opens `project.json` files, zips and image CYOAs from your device.
@@ -20,7 +20,7 @@ Open https://arcturusforge.github.io/icyoa-library/ and then
 ## Limits
 
 - Only ICYOAs made with Interactive CYOA Creator, ICC Plus or something compatible can be downloaded. Custom made ones open online.
-- Some sites, such as Neocities, don't let apps download from them. Bring the file in yourself, or set up a [relay](relay/README.md).
+- Neocities doesn't let apps download from it. For most of those ICYOAs the app gets a [saved copy](https://archive.org/details/CYOAZipArchive) from the Internet Archive, which can be older than the one online. For the rest, bring the file in yourself or set up a [relay](relay/README.md).
 - Music from YouTube and fonts from Google need a connection.
 
 Everything is saved on the device. Nothing is sent anywhere, apart from requests for the catalogue and for what you open.
@@ -31,4 +31,4 @@ There is no build step. Serve the folder with any web server. After every change
 
 ## Credits
 
-The player is the viewer of [ICC Plus 2](https://github.com/wahaha303/ICCPlus) by wahaha303, based on the Interactive CYOA Creator by MeanDelay. The catalogue is made by cyoa.cafe. This app isn't connected to them, and the ICYOAs belong to their authors.
+The player is the viewer of [ICC Plus 2](https://github.com/wahaha303/ICCPlus) by wahaha303, based on the Interactive CYOA Creator by MeanDelay. The catalogue is made by cyoa.cafe and the editors of the Interactive CYOA index. The list of saved copies comes from [CYOA Manager](https://github.com/alexncode/CYOA-Manager). This app isn't connected to them, and the ICYOAs belong to their authors.

@@ -14,6 +14,8 @@ export class HttpError extends Error {
 }
 
 const NEVER_DIRECT = /(^|\.)(neocities\.org|itch\.io|itch\.zone)$/;
+// These agree, so a failed connection is just that
+const ALWAYS_OPEN = /(^|\.)(cyoa\.cafe|archive\.org|docs\.google\.com|raw\.githubusercontent\.com)$/;
 const blockedHosts = new Set();
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -37,6 +39,8 @@ async function attempt(address, options) {
   }
 }
 
+export const canRead = (url) => Boolean(relay) || !NEVER_DIRECT.test(new URL(url).host);
+
 export async function load(url, options = {}) {
   const { host } = new URL(url);
   if (!NEVER_DIRECT.test(host) && !blockedHosts.has(host)) {
@@ -44,7 +48,7 @@ export async function load(url, options = {}) {
       return await attempt(url, options);
     } catch (error) {
       // A site that doesn't agree looks like a failed connection
-      if (!(error instanceof TypeError)) throw error;
+      if (!(error instanceof TypeError) || ALWAYS_OPEN.test(host)) throw error;
       blockedHosts.add(host);
       setTimeout(() => blockedHosts.delete(host), 60_000);
     }

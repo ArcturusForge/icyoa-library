@@ -1,8 +1,11 @@
 // Downloads, one ICYOA at a time and several files at once. Everything that arrived is kept, so an
 // interrupted download goes on where it stopped.
+import { savedCopy } from "./catalog.js";
 import * as library from "./library.js";
-import { BlockedError, HttpError, OfflineError, load, loadPicture } from "./net.js";
-import { eachFile, extensionOf, findProject } from "./project.js";
+import { BlockedError, HttpError, OfflineError, canRead, load, loadPicture } from "./net.js";
+import { eachFile, extensionOf, findProject, folderOf } from "./project.js";
+import { readZip } from "./zip.js";
+import { findInZip } from "./zipped.js";
 
 const AT_ONCE = 6;
 const PICTURE = /\.(png|jpe?g|jfif|gif|webp|avif|svg|bmp)([?#].*)?$/i;
@@ -103,10 +106,14 @@ async function download(game, signal) {
     }
   }
 
-  const result =
-    game.kind === "images"
-      ? await storePages(game, cache, signal)
-      : await storeProject(game, cache, await findWithFallback(game, signal), (url) => load(url, { signal }), signal);
+  let result;
+  if (game.kind === "images") result = await storePages(game, cache, signal);
+  else {
+    const found = await findWithFallback(game, cache, signal);
+    result = await storeProject(game, cache, found, found.read ?? ((url) => load(url, { signal })), signal);
+    result.copyFrom = found.copyFrom;
+    await cache.delete(library.fileKey(game, "zip"));
+  }
   signal.throwIfAborted();
   if (result.source?.endsWith(".json")) {
     // Asked separately, because the length of a compressed answer isn't the one of the file
@@ -123,20 +130,56 @@ async function download(game, signal) {
   });
 }
 
-async function findWithFallback(game, signal) {
+// Tries the site itself, then its other address, then the copy on the Internet Archive
+async function findWithFallback(game, cache, signal) {
   const onProgress = (text) => report(game, { text });
-  report(game, { text: "Getting the project" });
-  try {
-    return await findProject(game.url, { signal, onProgress });
-  } catch (error) {
-    signal.throwIfAborted();
-    if (error instanceof OfflineError || !game.original || game.original === game.url) throw error;
+  const copy = savedCopy(game.url, game.original);
+  let failure;
+  for (const address of new Set([game.url, game.original].filter(Boolean))) {
+    if (copy && !canRead(address)) continue;
+    report(game, { text: "Getting the project" });
     try {
-      return await findProject(game.original, { signal, onProgress });
-    } catch {
-      throw error;
+      return await findProject(address, { signal, onProgress });
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error instanceof OfflineError) throw error;
+      failure ??= error;
     }
   }
+  if (!copy) throw failure ?? new Error("This ICYOA has no address to download it from");
+  return readCopy(game, cache, copy, signal);
+}
+
+async function readCopy(game, cache, { zip, date }, signal) {
+  const key = library.fileKey(game, "zip");
+  if (!(await cache.match(key))) {
+    report(game, { text: "Waiting for the Internet Archive" });
+    const response = await load(zip, { signal });
+    const length = Number(response.headers.get("content-length"));
+    let bytes = 0;
+    const counter = new TransformStream({
+      transform(chunk, controller) {
+        bytes += chunk.byteLength;
+        const part = length ? `${Math.min(99, Math.floor((bytes / length) * 100))}% of ${Math.ceil(length / 1e6)} MB` : `${Math.ceil(bytes / 1e6)} MB`;
+        report(game, { text: `Getting the saved copy, ${part}`, share: length ? bytes / length : undefined });
+        controller.enqueue(chunk);
+      },
+    });
+    // Straight to storage, because some are bigger than what a phone likes to keep in memory
+    await cache.put(key, new Response(response.body.pipeThrough(counter)));
+    if (length && bytes < length) {
+      await cache.delete(key);
+      throw new TypeError("The download stopped halfway");
+    }
+  }
+  report(game, { text: "Unpacking", share: undefined });
+  const files = await readZip(await (await cache.match(key)).blob()).catch(async (error) => {
+    await cache.delete(key);
+    throw error;
+  });
+  const found = await findInZip(files, folderOf(game.url), signal);
+  if (!found) throw new Error("The saved copy has no ICC project. It can still be played online.");
+  return { ...found, copyFrom: date };
 }
 
 async function runAll(jobs, work, signal) {
@@ -238,9 +281,21 @@ export async function storeProject(game, cache, found, read, signal) {
 
   // What is missing keeps its full address, and still shows when there is a connection
   eachFile(data, (address) => local.get(address) ?? addresses.get(address));
+  if (!game.hasCover) await pickCover(game, cache, [...local.values()]);
   const project = new Blob([JSON.stringify(data)], { type: "application/json" });
   await cache.put(library.fileKey(game, "project.json"), new Response(project));
   return { files: local.size, bytes: bytes + project.size, missing, source: found.source, size };
+}
+
+// Without a cover of its own, an ICYOA gets its first real picture
+async function pickCover(game, cache, paths) {
+  for (const path of paths.slice(0, 40)) {
+    const response = await cache.match(library.fileKey(game, path));
+    if (!response || response.type === "opaque") continue;
+    const blob = await response.blob();
+    if (blob.size > 12_000 && /^image\/(png|jpe?g|webp|gif|avif)/.test(blob.type)) return library.keepCover(game, blob);
+  }
+  return undefined;
 }
 
 // Looks for changes of everything that came from a link. Returns how many there are.
@@ -250,7 +305,7 @@ export async function checkUpdates(catalog, onProgress) {
   for (const [i, game] of list.entries()) {
     onProgress?.(i + 1, list.length);
     const item = game.cafe && catalog.find(game.cafe);
-    let update = Boolean(item?.changed && item.changed > (game.version ?? ""));
+    let update = Boolean(item?.version && item.version > (game.version ?? ""));
     if (!update && game.dl.source?.endsWith(".json") && game.dl.length) {
       try {
         const response = await load(game.dl.source, { method: "HEAD", cache: "no-store" });
@@ -262,7 +317,7 @@ export async function checkUpdates(catalog, onProgress) {
     }
     if (update) {
       found++;
-      const fields = item ? { ...library.catalogFields(item), nextVersion: item.changed } : {};
+      const fields = item ? { ...library.catalogFields(item), nextVersion: item.version } : {};
       await library.save(game, { ...fields, update: true });
     }
   }

@@ -1,6 +1,7 @@
-// The catalogue of cyoa.cafe. It is small enough to keep whole, which makes search instant and lets
-// it work offline.
+// The catalogue of cyoa.cafe, together with the index in index.js. They are small enough to keep
+// whole, which makes search instant and lets it work offline.
 import { getValue, setValue } from "./db.js";
+import { addressKey, loadIndex } from "./index.js";
 import { load } from "./net.js";
 
 const SITE = "https://cyoa.cafe";
@@ -21,7 +22,7 @@ const byId = new Map();
 export const find = (id) => byId.get(id);
 
 export const fileUrl = (item, name) => `${SITE}/api/files/${item.collection}/${item.id}/${name}`;
-export const pageUrl = (item) => `${SITE}/game/${item.slug || item.id}`;
+export const pageUrl = (item) => (item.source === "index" ? item.post || item.url : `${SITE}/game/${item.slug || item.id}`);
 
 async function getAll(collection, query) {
   const rows = [];
@@ -33,9 +34,39 @@ async function getAll(collection, query) {
   }
 }
 
-function use(saved) {
-  items = saved.items;
-  loadedAt = saved.at;
+const parts = { cafe: undefined, index: undefined };
+const plain = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+
+// A copy of an ICYOA on the Internet Archive, if there is one: { zip, date }
+export const savedCopy = (...addresses) =>
+  addresses.map((address) => address && parts.index?.saved?.[addressKey(address)]).find(Boolean);
+
+function combine() {
+  const cafe = parts.cafe?.items ?? [];
+  const known = new Set();
+  const spelling = new Map();
+  for (const item of cafe) {
+    item.source = "cafe";
+    item.version = item.changed;
+    for (const address of [item.url, item.original]) if (address) known.add(addressKey(address));
+    known.add(`${plain(item.title)} by ${plain(item.author)}`);
+    for (const tag of item.tags) spelling.set(tag.toLowerCase(), tag);
+  }
+  // cyoa.cafe has covers and newer files, so its entry wins
+  const others = (parts.index?.items ?? []).filter(
+    (item) =>
+      !known.has(addressKey(item.url)) &&
+      !known.has(addressKey(item.original) || "-") &&
+      !known.has(`${plain(item.title)} by ${plain(item.author)}`),
+  );
+  for (const item of others) {
+    item.tags = [...new Set(item.tags.map((tag) => spelling.get(tag.toLowerCase()) ?? tag))];
+    item.copy = savedCopy(item.url, item.original);
+    item.version = item.copy?.date ?? "";
+  }
+  items = [...cafe, ...others];
+  loadedAt = Math.min(parts.cafe?.at ?? Infinity, parts.index?.at ?? Infinity);
+  if (loadedAt === Infinity) loadedAt = 0;
   byId.clear();
   for (const item of items) {
     byId.set(item.id, item);
@@ -44,52 +75,69 @@ function use(saved) {
 }
 
 export async function restore() {
-  const saved = await getValue("catalog");
-  if (saved) use(saved);
+  parts.cafe = await getValue("catalog");
+  parts.index = await getValue("catalog-index");
+  combine();
 }
 
-export const isOld = () => Date.now() - loadedAt > DAY;
+export const isOld = () => !parts.cafe || !parts.index || Date.now() - loadedAt > DAY;
 
 let running;
+// Says which of the two couldn't be loaded. One of them is enough to go on.
 export function refresh() {
   running ??= (async () => {
-    const [tags, games] = [
-      await getAll("tags", "fields=id,name&sort=id"),
-      await getAll("games", `fields=${FIELDS}&expand=authors&sort=-created,id`),
-    ];
-    const names = new Map(tags.map(({ id, name }) => [id, name]));
-    const list = [];
-    for (const game of games) {
-      const own = (game.tags ?? []).map((id) => names.get(id)).filter(Boolean);
-      if (own.some((name) => EXCLUDED.test(name))) continue;
-      list.push({
-        id: game.id,
-        collection: game.collectionId,
-        slug: game.slug,
-        title: game.title.trim(),
-        aliases: game.aliases ?? "",
-        author: (game.expand?.authors ?? []).map(({ name }) => name).join(", "),
-        about: game.description ?? "",
-        image: game.image,
-        // No rating counts as not safe
-        rating: RATINGS.findLast((rating) => own.includes(rating)) ?? "NSFW",
-        tags: own.filter((name) => !RATINGS.includes(name)),
-        kind: game.img_or_link === "img" ? "images" : "interactive",
-        url: game.iframe_url ?? "",
-        original: game.original_link ?? "",
-        pages: game.img_or_link === "img" ? (game.cyoa_pages ?? []) : [],
-        likes: game.upvotes_count ?? 0,
-        created: game.created,
-        released: game.release_date || game.created,
-        changed: [game.game_updated_at, game.latest_version_date].filter(Boolean).sort().at(-1) ?? "",
-      });
-    }
-    const unique = [...new Map(list.map((item) => [item.id, item])).values()];
-    const saved = { at: Date.now(), items: unique };
-    await setValue("catalog", saved);
-    use(saved);
+    const [cafe, index] = await Promise.allSettled([refreshCafe(), refreshIndex()]);
+    combine();
+    for (const { reason } of [cafe, index]) if (reason) console.warn(reason);
+    if (cafe.reason && index.reason) throw cafe.reason;
+    return [cafe.reason && "cyoa.cafe", index.reason && "the Neocities index"].filter(Boolean);
   })().finally(() => (running = undefined));
   return running;
+}
+
+async function refreshIndex() {
+  const { items: list, saved } = await loadIndex();
+  const next = { at: Date.now(), items: list, saved: saved ?? parts.index?.saved };
+  await setValue("catalog-index", next);
+  parts.index = next;
+}
+
+async function refreshCafe() {
+  const [tags, games] = [
+    await getAll("tags", "fields=id,name&sort=id"),
+    await getAll("games", `fields=${FIELDS}&expand=authors&sort=-created,id`),
+  ];
+  const names = new Map(tags.map(({ id, name }) => [id, name]));
+  const list = [];
+  for (const game of games) {
+    const own = (game.tags ?? []).map((id) => names.get(id)).filter(Boolean);
+    if (own.some((name) => EXCLUDED.test(name))) continue;
+    list.push({
+      id: game.id,
+      collection: game.collectionId,
+      slug: game.slug,
+      title: game.title.trim(),
+      aliases: game.aliases ?? "",
+      author: (game.expand?.authors ?? []).map(({ name }) => name).join(", "),
+      about: game.description ?? "",
+      image: game.image,
+      // No rating counts as not safe
+      rating: RATINGS.findLast((rating) => own.includes(rating)) ?? "NSFW",
+      tags: own.filter((name) => !RATINGS.includes(name)),
+      kind: game.img_or_link === "img" ? "images" : "interactive",
+      url: game.iframe_url ?? "",
+      original: game.original_link ?? "",
+      pages: game.img_or_link === "img" ? (game.cyoa_pages ?? []) : [],
+      likes: game.upvotes_count ?? 0,
+      created: game.created,
+      released: game.release_date || game.created,
+      changed: [game.game_updated_at, game.latest_version_date].filter(Boolean).sort().at(-1) ?? "",
+    });
+  }
+  const unique = [...new Map(list.map((item) => [item.id, item])).values()];
+  const saved = { at: Date.now(), items: unique };
+  await setValue("catalog", saved);
+  parts.cafe = saved;
 }
 
 const SORTS = {
@@ -102,12 +150,14 @@ const SORTS = {
 let shuffled = new Map();
 export const shuffle = () => (shuffled = new Map(items.map(({ id }) => [id, Math.random()])));
 
-export function search({ text = "", kind, rating, sort, tags = {}, length, hidden }) {
+export function search({ text = "", source = "all", kind, rating, sort, tags = {}, length, hidden, only }) {
   const words = text.toLowerCase().split(/\s+/).filter(Boolean);
   const wanted = Object.entries(tags);
   const found = items.filter(
     (item) =>
+      (source === "all" || item.source === source) &&
       (kind === "all" || item.kind === kind) &&
+      (!only || only(item)) &&
       (rating === "all" || (rating === "sfw") === (item.rating === "SFW")) &&
       (!length || item.tags.includes(length)) &&
       wanted.every(([tag, include]) => item.tags.includes(tag) === include) &&

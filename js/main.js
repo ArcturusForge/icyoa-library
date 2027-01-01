@@ -3,14 +3,14 @@ import * as db from "./db.js";
 import * as downloads from "./download.js";
 import { attachFile, importFiles, makeBackup } from "./files.js";
 import * as library from "./library.js";
-import { setRelay } from "./net.js";
+import { canRead, setRelay } from "./net.js";
 import { buildsSheet, play, readPages } from "./player.js";
 import { ago, ask, bytes, h, icon, iconButton, saveFile, sheet, toast } from "./ui.js";
 
 const view = document.getElementById("view");
 const settings = {
   rating: "sfw", adult: false, blur: true, relay: "", librarySort: "opened", libraryShow: "all", tint: false,
-  kind: "interactive", sort: "new", tab: "library", hinted: false, hideOwned: false,
+  kind: "interactive", sort: "new", tab: "library", hinted: false, hideOwned: false, source: "all", savable: false,
 };
 const browse = { text: "", tags: {}, length: "", shown: 40 };
 const shelf = { text: "" };
@@ -37,7 +37,8 @@ function cover(thing, source, extra) {
 }
 
 function percent(game) {
-  const { done = 0, total = 0 } = downloads.progress.get(game.id) ?? {};
+  const { done = 0, total = 0, share } = downloads.progress.get(game.id) ?? {};
+  if (share !== undefined) return share * 100;
   return total > 0 ? (done / total) * 100 : 3;
 }
 
@@ -186,6 +187,7 @@ const select = (options, value, label, onpick) =>
   );
 
 // Browse
+const canSave = (item) => item.source === "cafe" || Boolean(item.copy) || (item.icc && canRead(item.url));
 const LENGTHS = ["1min", "5min", "15min", "30min", "60+min"];
 
 function itemTile(item) {
@@ -193,9 +195,11 @@ function itemTile(item) {
   return h(
     "button",
     { className: "tile", onclick: () => showItem(item) },
-    cover(item, item.image && catalog.fileUrl(item, item.image), game && h("div", { className: "mark" }, h("span", { className: "ok" }, library.isReady(game) ? "Offline" : "In library"))),
+    cover(item, item.image && catalog.fileUrl(item, item.image), h("div", { className: "mark" }, game
+      ? h("span", { className: "ok" }, library.isReady(game) ? "Offline" : "In library")
+      : !canSave(item) && h("span", {}, "Online only"))),
     h("h2", {}, item.title),
-    h("p", { className: "sub" }, [`♥ ${item.likes}`, item.author].filter(Boolean).join(" · ")),
+    h("p", { className: "sub" }, [item.source === "cafe" && `♥ ${item.likes}`, item.author].filter(Boolean).join(" · ")),
   );
 }
 
@@ -203,11 +207,12 @@ let refreshError = "";
 async function refreshCatalog(loud) {
   refreshError = "";
   try {
-    await catalog.refresh();
-    if (loud) toast("Catalogue updated");
+    const missing = await catalog.refresh();
+    if (missing.length > 0) toast(`Couldn't reach ${missing[0]}`);
+    else if (loud) toast("Catalogue updated");
   } catch (error) {
     console.warn(error);
-    refreshError = navigator.onLine ? "cyoa.cafe can't be reached right now." : "You're offline.";
+    refreshError = navigator.onLine ? "The catalogues can't be reached right now." : "You're offline.";
     if (loud || catalog.items.length === 0) toast(refreshError);
   }
   if (settings.tab === "browse") draw();
@@ -219,7 +224,7 @@ function browseScreen() {
   const end = h("div", { style: "height:1px" });
   const fill = () => {
     const hidden = settings.hideOwned ? new Set([...library.games.values()].map((g) => g.cafe)) : undefined;
-    const list = catalog.search({ ...browse, kind: settings.kind, rating: ratingOf(), sort: settings.sort, hidden });
+    const list = catalog.search({ ...browse, source: settings.source, only: settings.savable && canSave, kind: settings.kind, rating: ratingOf(), sort: settings.sort, hidden });
     grid.replaceChildren(...list.slice(0, browse.shown).map(itemTile));
     count.textContent = catalog.items.length === 0 ? "" : `${list.length} found`;
     more.list = list;
@@ -251,6 +256,8 @@ function browseScreen() {
       "div",
       { className: "bar" },
       h("button", { className: `chip ${active ? "on" : ""}`, onclick: () => tagSheet(again) }, active ? `Tags (${active})` : "Tags"),
+      select([["all", "All sources"], ["cafe", "cyoa.cafe"], ["index", "Neocities and more"]], settings.source, "Source", async (v) => (await set({ source: v }), again())),
+      h("button", { className: `chip ${settings.savable ? "on" : ""}`, onclick: async () => (await set({ savable: !settings.savable }), again()) }, "Downloadable"),
       select([["interactive", "Interactive"], ["images", "Image CYOAs"], ["all", "All types"]], settings.kind, "Type", async (v) => (await set({ kind: v }), again())),
       select([["new", "Newest"], ["updated", "Updated"], ["likes", "Most liked"], ["title", "Title"], ["random", "Random"]], settings.sort, "Sort by", async (v) => {
         if (v === "random") catalog.shuffle();
@@ -272,7 +279,7 @@ function browseScreen() {
     count,
     grid,
     end,
-    catalog.items.length > 0 && h("p", { className: "sub", style: "margin-top:20px" }, `Catalogue by cyoa.cafe, updated ${ago(catalog.loadedAt)}`),
+    catalog.items.length > 0 && h("p", { className: "sub", style: "margin-top:20px" }, `From cyoa.cafe and the Interactive CYOA index, updated ${ago(catalog.loadedAt)}`),
   ];
   fill();
   return { screen, update: () => {}, leave: () => observer.disconnect() };
@@ -344,6 +351,10 @@ function tagChips(tags, close) {
   );
 }
 
+const day = (date) => new Date(date).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+const copyText = (date, changed) =>
+  !date ? "Downloads a saved copy" : `Downloads a copy from ${day(date)}${changed?.slice(0, 10) > date ? `. The one online is from ${day(changed)}` : ""}`;
+
 // One entry of the catalogue
 function showItem(item) {
   const owned = library.fromCatalog(item);
@@ -358,14 +369,15 @@ function showItem(item) {
         "div",
         {},
         h("p", {}, item.author || "Unknown author"),
-        h("p", { className: "sub" }, `${item.rating} · ♥ ${item.likes} · ${item.released.slice(0, 4)}`),
+        h("p", { className: "sub" }, [item.rating, item.source === "cafe" && `♥ ${item.likes}`, item.released.slice(0, 4)].filter(Boolean).join(" · ")),
         h("p", { className: "sub" }, item.kind === "images" ? `${item.pages.length} pages` : "Interactive"),
+        item.copy && !canRead(item.url) && h("p", { className: "sub" }, copyText(item.copy.date, item.changed)),
       ),
     ),
     h(
       "div",
       { className: "row" },
-      h("button", { className: "button main", onclick: async () => {
+      canSave(item) && h("button", { className: "button main", onclick: async () => {
         const game = await library.addFromCatalog(item);
         await download(game);
         close();
@@ -379,8 +391,9 @@ function showItem(item) {
     ),
     about(item.about),
     tagChips(item.tags, close),
-    h("button", { className: "button", onclick: () => openOnline(item.kind === "images" ? catalog.pageUrl(item) : item.url || catalog.pageUrl(item)) }, "Play online"),
-    h("button", { className: "button", onclick: () => openOnline(catalog.pageUrl(item)) }, "Comments on cyoa.cafe"),
+    !canSave(item) && h("p", { className: "sub" }, item.icc ? "This one has no saved copy, so it can only be played online." : "This one is custom made, so it can only be played online."),
+    h("button", { className: `button ${canSave(item) ? "" : "main"}`, onclick: () => openOnline(item.kind === "images" ? catalog.pageUrl(item) : item.url || catalog.pageUrl(item)) }, "Play online"),
+    (item.source === "cafe" || item.post) && h("button", { className: "button", onclick: () => openOnline(catalog.pageUrl(item)) }, item.source === "cafe" ? "Comments on cyoa.cafe" : "Original post"),
     like.length > 0 && h("h3", {}, "Similar"),
     like.length > 0 && h("div", { className: "strip" }, like.map(itemTile)),
   ]);
@@ -406,6 +419,7 @@ function showGame(game) {
             h("p", {}, game.author || "Unknown author"),
             h("p", { className: "sub" }, game.opened ? `Played ${ago(game.opened)}` : "Not played yet"),
             h("p", { className: "sub" }, stateText(game)),
+            ready && game.dl.copyFrom && h("p", { className: "sub" }, `Saved copy from ${day(game.dl.copyFrom)}`),
             h(
               "div",
               { className: "stars", role: "group", ariaLabel: "Your rating", style: "margin-left:-7px" },
@@ -548,7 +562,7 @@ async function addLink(text) {
   if (/^(www\.)?cyoa\.cafe$/.test(url.hostname)) {
     const name = decodeURIComponent(url.pathname.split("/").filter(Boolean).at(-1) ?? "");
     if (catalog.items.length === 0) await refreshCatalog();
-    const item = catalog.items.find(({ id, slug }) => id === name || slug === name);
+    const item = catalog.items.find(({ id, slug }) => id === name || (slug && slug === name));
     return item ? showItem(item) : toast("That one isn't in the catalogue");
   }
   const same = (a) => a && a.replace(/(index\.html)?[?#].*|index\.html$|\/$/g, "").toLowerCase();
@@ -687,7 +701,7 @@ function settingsScreen() {
               go("downloads");
             }), "Download all");
           } catch {
-            toast(navigator.onLine ? "cyoa.cafe can't be reached right now" : "You're offline");
+            toast(navigator.onLine ? "The catalogues can't be reached right now" : "You're offline");
           }
         }),
         line("Download the whole library", "Everything that isn't on this device yet", async () => {
@@ -708,7 +722,7 @@ function settingsScreen() {
       ),
       h("h3", {}, "Storage"),
       h("div", { className: "list" }, h("div", { className: "item" }, space)),
-      h("p", { className: "sub" }, "The catalogue comes from cyoa.cafe and the player is ICC Plus by wahaha303. This app isn't connected to either."),
+      h("p", { className: "sub" }, "The catalogue comes from cyoa.cafe and the community's Interactive CYOA index, with saved copies on the Internet Archive listed by CYOA Manager. The player is ICC Plus by wahaha303. This app isn't connected to any of them."),
     ],
     update: () => {},
   };

@@ -49,9 +49,10 @@ export async function play(game, startWith) {
   async function start() {
     ready = false;
     state.textContent = "Opening";
-    inside()?.stopWatching?.();
-    frame.src = `play/${game.id}/`;
-    await new Promise((resolve) => frame.addEventListener("load", resolve, { once: true }));
+    const loaded = new Promise((resolve) => frame.addEventListener("load", resolve, { once: true }));
+    // Setting `src` can add a step to the history, and then swiping back once would do nothing
+    inside().location.replace(new URL(`play/${game.id}/`, location.href));
+    await loaded;
     // The viewer removes this when everything is in place
     for (let i = 0; i < 1200 && !closed(); i++) {
       if (inside()?.cyoaPlayer && !frame.contentDocument.getElementById("indicator")) break;

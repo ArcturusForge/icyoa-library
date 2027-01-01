@@ -52,7 +52,7 @@ export const catalogFields = (item) => ({
 });
 
 export const addFromCatalog = async (item) =>
-  fromCatalog(item) ?? create({ ...catalogFields(item), version: item.changed });
+  fromCatalog(item) ?? create({ ...catalogFields(item), version: item.version });
 
 // Downloads live in caches, and this one says which cache belongs to an ICYOA. An update is put
 // into a new cache, so the old version keeps working until the new one is complete.
