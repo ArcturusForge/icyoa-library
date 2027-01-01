@@ -3,7 +3,7 @@ import * as db from "./db.js";
 import * as downloads from "./download.js";
 import { attachFile, importFiles, makeBackup } from "./files.js";
 import * as library from "./library.js";
-import { canRead, setRelay } from "./net.js";
+import { canRead, isOpen, setRelay } from "./net.js";
 import { buildsSheet, play, readPages } from "./player.js";
 import { ago, ask, bytes, h, icon, iconButton, saveFile, sheet, toast } from "./ui.js";
 
@@ -187,7 +187,8 @@ const select = (options, value, label, onpick) =>
   );
 
 // Browse
-const canSave = (item) => item.source === "cafe" || Boolean(item.copy) || (item.icc && canRead(item.url));
+const canSave = (item) => item.source === "cafe" || Boolean(item.copy) || (item.icc && isOpen(item.url));
+const mightSave = (item) => canSave(item) || (item.icc && canRead(item.url));
 const LENGTHS = ["1min", "5min", "15min", "30min", "60+min"];
 
 function itemTile(item) {
@@ -197,7 +198,7 @@ function itemTile(item) {
     { className: "tile", onclick: () => showItem(item) },
     cover(item, item.image && catalog.fileUrl(item, item.image), h("div", { className: "mark" }, game
       ? h("span", { className: "ok" }, library.isReady(game) ? "Offline" : "In library")
-      : !canSave(item) && h("span", {}, "Online only"))),
+      : !mightSave(item) && h("span", {}, "Online only"))),
     h("h2", {}, item.title),
     h("p", { className: "sub" }, [item.source === "cafe" && `♥ ${item.likes}`, item.author].filter(Boolean).join(" · ")),
   );
@@ -371,13 +372,13 @@ function showItem(item) {
         h("p", {}, item.author || "Unknown author"),
         h("p", { className: "sub" }, [item.rating, item.source === "cafe" && `♥ ${item.likes}`, item.released.slice(0, 4)].filter(Boolean).join(" · ")),
         h("p", { className: "sub" }, item.kind === "images" ? `${item.pages.length} pages` : "Interactive"),
-        item.copy && !canRead(item.url) && h("p", { className: "sub" }, copyText(item.copy.date, item.changed)),
+        item.copy && !isOpen(item.url) && h("p", { className: "sub" }, copyText(item.copy.date, item.changed)),
       ),
     ),
     h(
       "div",
       { className: "row" },
-      canSave(item) && h("button", { className: "button main", onclick: async () => {
+      mightSave(item) && h("button", { className: `button ${canSave(item) ? "main" : ""}`, onclick: async () => {
         const game = await library.addFromCatalog(item);
         await download(game);
         close();
@@ -391,7 +392,8 @@ function showItem(item) {
     ),
     about(item.about),
     tagChips(item.tags, close),
-    !canSave(item) && h("p", { className: "sub" }, item.icc ? "This one has no saved copy, so it can only be played online." : "This one is custom made, so it can only be played online."),
+    mightSave(item) && !canSave(item) && h("p", { className: "sub" }, "This one is on a site of its own, which may not allow downloads."),
+    !mightSave(item) && h("p", { className: "sub" }, item.icc ? "This one has no saved copy, so it can only be played online." : "This one is custom made, so it can only be played online."),
     h("button", { className: `button ${canSave(item) ? "" : "main"}`, onclick: () => openOnline(item.kind === "images" ? catalog.pageUrl(item) : item.url || catalog.pageUrl(item)) }, "Play online"),
     (item.source === "cafe" || item.post) && h("button", { className: "button", onclick: () => openOnline(catalog.pageUrl(item)) }, item.source === "cafe" ? "Comments on cyoa.cafe" : "Original post"),
     like.length > 0 && h("h3", {}, "Similar"),

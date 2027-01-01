@@ -39,6 +39,9 @@ async function attempt(address, options) {
   }
 }
 
+// Whether a site is known to agree. Of most others that only shows when trying.
+const KNOWN_OPEN = /(^|\.)(cyoa\.cafe|github\.io|archive\.org)$/;
+export const isOpen = (url) => Boolean(relay) || KNOWN_OPEN.test(new URL(url).host);
 export const canRead = (url) => Boolean(relay) || !NEVER_DIRECT.test(new URL(url).host);
 
 export async function load(url, options = {}) {

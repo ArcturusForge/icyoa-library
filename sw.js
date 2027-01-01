@@ -1,5 +1,5 @@
 // Serves the app and the downloaded ICYOAs, also without a connection.
-const VERSION = "e29d761e95";
+const VERSION = "ff39b281f0";
 const FILES = [
   "app.css",
   "icons/180.png",
