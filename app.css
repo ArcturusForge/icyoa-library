@@ -75,6 +75,27 @@ select.chip { appearance: none; -webkit-appearance: none; }
 .row > .button { flex: 1; }
 .grow { flex: 1; min-width: 0; }
 
+.tile { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+.tick { position: absolute; z-index: 2; top: 7px; right: 7px; width: 28px; height: 28px; border-radius: 50%; border: 2px solid #fff; background: #171320a8; display: grid; place-items: center; }
+.tick svg { width: 18px; height: 18px; stroke-width: 3; }
+.tile.chosen .cover { outline: 3px solid var(--pick); outline-offset: 2px; }
+.tile.chosen .tick { background: var(--pick); border-color: var(--pick); color: var(--on-pick); }
+.shelves { margin-bottom: 0; }
+.selectbar { position: fixed; z-index: 8; inset: auto 0 0; background: var(--card); border-top: 1px solid var(--line); padding: 4px 10px calc(var(--bottom) + 4px); }
+.selecting #view { padding-bottom: calc(var(--bottom) + 130px); }
+.selectbar .row { gap: 7px; }
+.selectbar .actions { display: flex; }
+.selectbar .actions button { flex: 1; min-height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 12px; }
+.flat .load { position: static; border-radius: 3px; overflow: hidden; }
+.picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; margin-top: -6px; }
+.pick { background: var(--card); border-radius: 11px; overflow: hidden; font-size: 13px; line-height: 1.3; }
+.pick img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; object-position: top; }
+.pick > div { padding: 7px 9px; overflow-wrap: anywhere; display: grid; gap: 4px; }
+.picks.long { grid-template-columns: 1fr; }
+.picks.long .pick { display: flex; align-items: start; }
+.picks.long .pick img { width: 104px; flex: none; }
+.preview { display: block; width: 100%; border-radius: 12px; }
+
 .list { background: var(--card); border-radius: 14px; margin: 8px 0 22px; }
 .item { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
 .item:last-child { border-bottom: 0; }

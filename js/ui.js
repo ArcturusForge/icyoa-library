@@ -28,6 +28,14 @@ const PATHS = {
   dice: "M5 5h14v14H5ZM9 9h.01M15 9h.01M9 15h.01M15 15h.01",
   filter: "M4 6h16M7 12h10M10 18h4",
   refresh: "M19 8a8 8 0 1 0 1 5M20 4v5h-5",
+  check: "M5 12.5 10 17.5 19 7",
+  select: "M4 12a8 8 0 1 0 16 0 8 8 0 0 0-16 0M8.5 12.2l2.5 2.5 4.5-5",
+  eye: "M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12ZM9.5 12a2.5 2.5 0 1 0 5 0 2.5 2.5 0 0 0-5 0",
+  hidden: "M4 4l16 16M9.5 6a9 9 0 0 1 2.5-.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-3 3.7M6 8a17 17 0 0 0-3.5 4S6 18.5 12 18.5a9 9 0 0 0 3.5-.7",
+  folder: "M3.5 6.5h6l2 2.5h9v10h-17Z",
+  up: "M12 19V6M6.5 11 12 5.5 17.5 11",
+  trash: "M5 7h14M10 7V4.5h4V7M7 7l1 12.5h8L17 7",
+  tag: "M4 4h8l8 8-8 8-8-8ZM8.5 8.5h.01",
 };
 export function icon(name, filled) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -50,6 +58,11 @@ function guard() {
   if (!guarded) history.pushState({}, "");
   guarded = true;
 }
+export const newIdOf = (start) => start + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+// Like a layer, but what is below can still be used
+export const openOver = (element, onclose) => openLayer(element, onclose);
+
 export function openLayer(element, onclose) {
   const layer = { element, onclose };
   layers.push(layer);
@@ -70,14 +83,49 @@ addEventListener("popstate", () => {
   if (layers.length > 0) guard();
 });
 
+// Pictures that are already there are used again, or they would flash
+export function keepImages(before, after) {
+  const old = new Map([...before.querySelectorAll("img")].map((image) => [image.getAttribute("src"), image]));
+  for (const part of after) {
+    for (const image of part.querySelectorAll?.("img") ?? []) {
+      const same = old.get(image.getAttribute("src"));
+      if (!same?.complete || !same.naturalWidth) continue;
+      old.delete(image.getAttribute("src"));
+      image.replaceWith(same);
+    }
+  }
+}
+
+// Shows a list and only touches what changed. `looks` says everything that an entry's element shows.
+export function keyed(box, list, looks, make) {
+  const before = (box.entries ??= new Map());
+  const now = new Map();
+  for (const entry of list) {
+    const look = looks(entry);
+    const old = before.get(entry.id);
+    let element = old?.element;
+    if (old?.look !== look) {
+      element = make(entry);
+      if (old) keepImages(old.element, [element]);
+      if (old?.element.isConnected) old.element.replaceWith(element);
+    }
+    now.set(entry.id, { look, element });
+  }
+  box.entries = now;
+  const elements = [...now.values()].map(({ element }) => element);
+  if (elements.length !== box.children.length || elements.some((element, i) => box.children[i] !== element)) box.replaceChildren(...elements);
+}
+
 export function sheet(title, fill, onclose) {
   const body = h("div", { className: "sheet", role: "dialog", ariaLabel: title });
   let close;
   const draw = () => {
     const top = body.scrollTop;
+    const parts = [fill(() => close(), draw)].flat(Infinity).filter(Boolean);
+    keepImages(body, parts);
     body.replaceChildren(
       h("div", { className: "top" }, h("h2", {}, title), iconButton("close", "Close", () => close())),
-      ...[fill(() => close(), draw)].flat(Infinity).filter(Boolean),
+      ...parts,
     );
     body.scrollTop = top;
   };
@@ -86,7 +134,7 @@ export function sheet(title, fill, onclose) {
     onclose,
   );
   draw();
-  return { close, draw };
+  return { close, draw, body };
 }
 
 export function toast(text, action, label) {
@@ -149,15 +197,19 @@ export async function copy(text, done = "Copied") {
   }
 }
 export function saveFile(blob, name) {
-  const file = new File([blob], name, { type: blob.type });
-  const link = h("a", { href: URL.createObjectURL(blob), download: name });
+  return saveFiles([[blob, name]]);
+}
+export function saveFiles(list) {
+  const files = list.map(([blob, name]) => new File([blob], name, { type: blob.type }));
+  const links = files.map((file) => h("a", { href: URL.createObjectURL(file), download: file.name }));
+  const save = () => links.forEach((link) => link.click());
   // The share menu of iOS can save to Files, which a link in an installed app can't always do
-  if (/iP(hone|ad)|Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1 && navigator.canShare?.({ files: [file] })) {
-    return navigator.share({ files: [file] }).catch((error) => {
-      if (error.name !== "AbortError") link.click();
+  if (/iP(hone|ad)|Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1 && navigator.canShare?.({ files })) {
+    return navigator.share({ files }).catch((error) => {
+      if (error.name !== "AbortError") save();
     });
   }
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+  save();
+  setTimeout(() => links.forEach((link) => URL.revokeObjectURL(link.href)), 60_000);
   return undefined;
 }

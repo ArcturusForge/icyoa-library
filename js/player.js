@@ -1,11 +1,14 @@
 // Playing a downloaded ICYOA. Picks are saved as they are made, and come back the next time.
+import { contents, keepBuild } from "./builds.js";
 import * as library from "./library.js";
 import { ago, ask, closeLayer, copy, h, icon, iconButton, openLayer, share, sheet, toast } from "./ui.js";
 
 const MAX_UNDO = 40;
 const plain = (html) => new DOMParser().parseFromString(html ?? "", "text/html").body.textContent.replace(/\s+/g, " ").trim();
 
-export async function play(game, startWith) {
+// Starts where the user left off, or with `build`
+export async function play(game, build) {
+  const startWith = build?.code;
   const frame = h("iframe", { title: game.title });
   const state = h("small", {}, "Opening");
   const undoButton = iconButton("undo", "Undo the last pick", () => undo(), { disabled: true });
@@ -78,6 +81,9 @@ export async function play(game, startWith) {
     code = read() ?? code;
     ready = true;
     state.textContent = code ? "Picks restored" : "Picks save by themselves";
+    // A build from before it kept its contents, or from a pasted code
+    if (build && !build.auto && !(await contents(build))) await keepBuild(game, build, picks(), library.coverOf(game));
+    build = undefined;
     undoButton.disabled = history.length === 0;
   }
 
@@ -97,7 +103,7 @@ export async function play(game, startWith) {
     code = now;
     undoButton.disabled = false;
     await library.saveBuild(game, {
-      id: `auto-${game.id}`, auto: true, name: "Where you left off", code, history, points: points(), picks: picks().length,
+      id: `auto-${game.id}`, auto: true, name: "Where you left off", code, history, points: points(), picks: countPicks(),
     });
     state.textContent = "Saved";
   }
@@ -129,21 +135,27 @@ export async function play(game, startWith) {
     const list = [];
     for (const row of [...(inside().debugApp?.rows ?? [])]) {
       if (row.isResultRow || row.isInfoRow) continue;
-      const names = [];
+      const chosen = [];
+      const add = (thing) =>
+        chosen.push({
+          title: plain(thing.title) || "Untitled",
+          text: plain(thing.text).slice(0, 700),
+          times: thing.multipleUseVariable > 1 ? thing.multipleUseVariable : 1,
+          image: thing.image || undefined,
+        });
       for (const choice of row.objects ?? []) {
-        if (choice.isActive || choice.multipleUseVariable > 0) {
-          const times = choice.multipleUseVariable > 1 ? ` ×${choice.multipleUseVariable}` : "";
-          names.push(`${plain(choice.title) || "Untitled"}${times}`);
-        }
-        for (const addon of choice.addons ?? []) if (addon.isSelectable && addon.isActive) names.push(`${plain(addon.title)}`);
+        if (choice.isActive || choice.multipleUseVariable > 0) add(choice);
+        for (const addon of choice.addons ?? []) if (addon.isSelectable && addon.isActive) add(addon);
       }
-      if (names.length > 0) list.push({ row: plain(row.title) || "Picks", names });
+      if (chosen.length > 0) list.push({ title: plain(row.title) || "Picks", picks: chosen });
     }
     return list;
   }
 
+  const countPicks = () => picks().reduce((sum, row) => sum + row.picks.length, 0);
+
   const summary = () =>
-    [game.title, game.author && `by ${game.author}`, "", ...picks().map(({ row, names }) => `${row}\n${names.map((n) => `• ${n}`).join("\n")}\n`), points()]
+    [game.title, game.author && `by ${game.author}`, "", ...picks().map(({ title, picks: list }) => `${title}\n${list.map((p) => `• ${p.title}${p.times > 1 ? ` ×${p.times}` : ""}`).join("\n")}\n`), points()]
       .filter((line) => line !== undefined && line !== false)
       .join("\n")
       .trim();
@@ -151,8 +163,9 @@ export async function play(game, startWith) {
   async function showBuilds() {
     await keep();
     await buildsSheet(game, {
-      current: () => ({ code: read() ?? code, points: points(), picks: picks().length }),
-      onload: (build) => restart(build.code),
+      current: () => ({ code: read() ?? code, points: points(), picks: countPicks() }),
+      rows: picks,
+      onload: (chosen) => ((build = chosen), restart(chosen.code)),
     });
   }
 
@@ -253,8 +266,10 @@ export async function buildsSheet(game, live) {
               e.preventDefault();
               const now = live.current();
               if (!now.code) return toast("Nothing is picked yet");
-              await library.saveBuild(game, { ...now, name: name.value.trim() || `Build ${list.filter((b) => !b.auto).length + 1}` });
-              toast("Build saved");
+              const label = name.value.trim() || `Build ${list.filter((b) => !b.auto).length + 1}`;
+              await keepBuild(game, { ...now, name: label }, live.rows(), library.coverOf(game));
+              library.changed();
+              toast("Saved to your builds");
               return reload();
             },
           },
@@ -274,7 +289,7 @@ export async function buildsSheet(game, live) {
             { className: "chips" },
             live
               ? !build.auto && h("button", { className: "chip on", onclick: () => (close(), live.onload(build)) }, "Load")
-              : library.isReady(game) && h("button", { className: "chip on", onclick: () => (close(), play(game, build.auto ? undefined : build.code)) }, "Play"),
+              : library.isReady(game) && h("button", { className: "chip on", onclick: () => (close(), play(game, build.auto ? undefined : build)) }, "Play"),
             h("button", { className: "chip", onclick: () => copy(build.code, "Build code copied") }, "Copy code"),
             !build.auto &&
               h(

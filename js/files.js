@@ -107,10 +107,15 @@ export async function importFiles(list) {
   return { added: added.filter(Boolean), failed };
 }
 
-export async function makeBackup({ downloads, settings, onProgress }) {
+// `only` limits it to some ICYOAs
+export async function makeBackup({ downloads, settings, onProgress, only }) {
   const zip = new ZipWriter();
-  const games = await db.all("games");
-  const data = { version: 1, at: Date.now(), settings, games, builds: await db.all("builds") };
+  const wanted = ({ id }) => !only || only.has(id);
+  const games = (await db.all("games")).filter(wanted);
+  const builds = (await db.all("builds")).filter((build) => wanted({ id: build.game }));
+  const ids = new Set(builds.map(({ id }) => id));
+  const snapshots = (await db.all("snapshots")).filter(({ id }) => ids.has(id));
+  const data = { version: 1, at: Date.now(), settings, games, builds, snapshots };
   await zip.add("icyoa-library.json", new Blob([JSON.stringify(data)]));
   const covers = await caches.open("covers");
   for (const [i, game] of games.entries()) {
@@ -163,12 +168,20 @@ async function restoreBackup(files) {
     const missing = saved.dl?.missing ?? [];
     await library.save(game, { dl: { ...saved.dl, cache: undefined, before: undefined, missing, state: missing.length ? "partial" : "done" } });
   }
+  const snapshots = new Map((data.snapshots ?? []).map((snapshot) => [snapshot.id, snapshot]));
   for (const build of data.builds) {
-    const game = ids.get(build.game);
+    const game = ids.get(build.game) ?? (build.auto ? undefined : build.game);
     const id = build.auto ? `auto-${game}` : build.id;
     const mine = await db.get("builds", id);
-    if (game && (!mine || mine.at < build.at)) await db.put("builds", { ...build, id, game });
+    if (!game || mine?.at >= build.at) continue;
+    await db.put("builds", { ...build, id, game });
+    if (snapshots.has(build.id)) await db.put("snapshots", { ...snapshots.get(build.id), id });
   }
+  // Categories that exist here keep their own name
+  const settings = (await db.getValue("settings")) ?? {};
+  const known = new Set((settings.categories ?? []).map(({ id }) => id));
+  const more = (data.settings?.categories ?? []).filter(({ id }) => !known.has(id));
+  if (more.length > 0) await db.setValue("settings", { ...settings, categories: [...(settings.categories ?? []), ...more] });
   library.changed();
   return undefined;
 }

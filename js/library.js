@@ -27,12 +27,22 @@ export const newId = () =>
 
 export const isReady = (game) => ["done", "partial"].includes(game.dl?.state) || Boolean(game.cache);
 
-export function create(fields) {
-  return save({
+export async function create(fields) {
+  const game = await save({
     id: newId(), title: "Untitled", author: "", about: "", tags: [], rating: "SFW", kind: "interactive",
     url: "", status: "plan", favourite: false, stars: 0, notes: "", added: Date.now(), opened: 0, dl: {},
     ...fields,
   });
+  await adoptBuilds(game);
+  return game;
+}
+
+// Builds outlive their ICYOA, and belong to it again when it comes back
+async function adoptBuilds(game) {
+  for (const build of await db.all("builds")) {
+    const same = build.from && ((game.cafe && build.from.cafe === game.cafe) || (game.url && build.from.url === game.url));
+    if (same && !games.has(build.game)) await db.put("builds", { ...build, game: game.id });
+  }
 }
 
 export const fromCatalog = (item) => [...games.values()].find(({ cafe }) => cafe === item.id);
@@ -78,7 +88,10 @@ export async function remove(game) {
   for (const name of [game.cache, game.dl?.cache]) if (name) await caches.delete(name);
   await (await pointers()).delete(pointer(game.id));
   await (await caches.open("covers")).delete(new URL(`cover/${game.id}`, location.href).href);
-  for (const build of await db.buildsOf(game.id)) await db.remove("builds", build.id);
+  for (const build of await db.buildsOf(game.id)) {
+    if (build.auto) await db.remove("builds", build.id);
+    else if (!build.from) await db.put("builds", { ...build, from: { title: game.title, author: game.author, rating: game.rating, cafe: game.cafe, url: game.url } });
+  }
   await db.remove("games", game.id);
   games.delete(game.id);
   changed(game.id);
@@ -104,4 +117,7 @@ export const saveBuild = async (game, build) => {
   await db.put("builds", full);
   return full;
 };
-export const removeBuild = (build) => db.remove("builds", build.id);
+export async function removeBuild(build) {
+  await db.remove("builds", build.id);
+  await db.remove("snapshots", build.id);
+}

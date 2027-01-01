@@ -1,14 +1,18 @@
-// IndexedDB: `games` is the library, `builds` holds saved picks, `kv` everything else.
+// IndexedDB: `games` is the library, `builds` holds saved picks, `snapshots` what those picks look
+// like, and `kv` everything else.
 let opened;
 
 function open() {
   opened ??= new Promise((resolve, reject) => {
-    const request = indexedDB.open("icyoa-library", 1);
-    request.onupgradeneeded = () => {
+    const request = indexedDB.open("icyoa-library", 2);
+    request.onupgradeneeded = ({ oldVersion }) => {
       const db = request.result;
-      db.createObjectStore("games", { keyPath: "id" });
-      db.createObjectStore("builds", { keyPath: "id" }).createIndex("game", "game");
-      db.createObjectStore("kv");
+      if (oldVersion < 1) {
+        db.createObjectStore("games", { keyPath: "id" });
+        db.createObjectStore("builds", { keyPath: "id" }).createIndex("game", "game");
+        db.createObjectStore("kv");
+      }
+      if (oldVersion < 2) db.createObjectStore("snapshots", { keyPath: "id" });
     };
     request.onsuccess = () => {
       // iOS can close the connection of an app in the background

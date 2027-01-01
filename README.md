@@ -14,6 +14,8 @@ Open https://arcturusforge.github.io/icyoa-library/ and then
 - Searches [cyoa.cafe](https://cyoa.cafe) and the community's [Interactive CYOA index](https://docs.google.com/spreadsheets/d/1jxBbWB08myhD8YXePPifsWQG3JH2qZtBs9Y5yYcqE7g), which is mostly Neocities, with filters for tags, length, type and rating. It also works offline.
 - Downloads ICYOAs with their pictures, continues after an interruption, and finds updates.
 - Plays them offline. Picks save by themselves, with undo and as many named builds as you like.
+- Keeps saved builds with their picks, descriptions and pictures, even after the ICYOA is deleted, and saves them as a picture or text.
+- Sorts the library into categories, which can be hidden, and changes many ICYOAs at once.
 - Opens `project.json` files, zips and image CYOAs from your device.
 - Backs everything up into one file.
 

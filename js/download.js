@@ -299,8 +299,8 @@ async function pickCover(game, cache, paths) {
 }
 
 // Looks for changes of everything that came from a link. Returns how many there are.
-export async function checkUpdates(catalog, onProgress) {
-  const list = [...library.games.values()].filter((game) => game.cache && game.url && game.dl?.state !== "active");
+export async function checkUpdates(catalog, { onProgress, games = library.games.values() } = {}) {
+  const list = [...games].filter((game) => game.cache && game.url && game.dl?.state !== "active");
   let found = 0;
   for (const [i, game] of list.entries()) {
     onProgress?.(i + 1, list.length);

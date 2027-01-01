@@ -1,15 +1,18 @@
+import * as buildshelf from "./buildshelf.js";
 import * as catalog from "./catalog.js";
+import * as categories from "./categories.js";
 import * as db from "./db.js";
 import * as downloads from "./download.js";
 import { attachFile, importFiles, makeBackup } from "./files.js";
 import * as library from "./library.js";
 import { canRead, isOpen, setRelay } from "./net.js";
 import { buildsSheet, play, readPages } from "./player.js";
-import { ago, ask, bytes, h, icon, iconButton, saveFile, sheet, toast } from "./ui.js";
+import * as selecting from "./selecting.js";
+import { ago, ask, bytes, h, icon, iconButton, keepImages, keyed, saveFile, sheet, toast } from "./ui.js";
 
 const view = document.getElementById("view");
 const settings = {
-  rating: "sfw", adult: false, blur: true, relay: "", librarySort: "opened", libraryShow: "all", tint: false,
+  rating: "sfw", adult: false, blur: true, relay: "", librarySort: "opened", libraryShow: "all", shelf: "all", categories: [], buildSort: "new",
   kind: "interactive", sort: "new", tab: "library", hinted: false, hideOwned: false, source: "all", savable: false,
 };
 const browse = { text: "", tags: {}, length: "", shown: 40 };
@@ -56,11 +59,52 @@ function stateText(game) {
   return "Not downloaded";
 }
 
+// Progress changes many times a second, so it is written into what is on the screen already
+function showProgress(root, game) {
+  for (const element of root.querySelectorAll(`[data-text="${game.id}"]`)) element.textContent = stateText(game);
+  for (const element of root.querySelectorAll(`[data-bar="${game.id}"]`)) element.style.width = `${percent(game)}%`;
+}
+const stateLine = (game) => h("p", { className: "sub", "data-text": game.id }, stateText(game));
+const progressBar = (game) => h("div", { className: "load" }, h("i", { "data-bar": game.id, style: `width:${percent(game)}%` }));
+
+const tileLook = (game) =>
+  JSON.stringify([
+    game.title, game.author, game.favourite, game.rating, settings.blur, library.coverOf(game), game.update, library.isReady(game),
+    game.dl?.state, selecting.chosen ? selecting.chosen.has(game.id) : undefined,
+  ]);
+
+// Holding a tile starts selecting
+function holdable(tile, onhold) {
+  let timer;
+  let held = false;
+  let from;
+  const cancel = () => clearTimeout(timer);
+  tile.addEventListener("pointerdown", (e) => {
+    held = false;
+    from = e;
+    cancel();
+    timer = setTimeout(() => {
+      held = true;
+      onhold();
+    }, 480);
+  });
+  tile.addEventListener("pointermove", (e) => Math.hypot(e.clientX - from?.clientX, e.clientY - from?.clientY) > 9 && cancel());
+  for (const name of ["pointerup", "pointercancel", "pointerleave"]) tile.addEventListener(name, cancel);
+  tile.addEventListener("contextmenu", (e) => e.preventDefault());
+  tile.addEventListener("click", (e) => held && (e.stopImmediatePropagation(), (held = false)), { capture: true });
+  return tile;
+}
+
 function gameTile(game) {
   const { state } = game.dl ?? {};
-  return h(
+  const on = selecting.isOn();
+  const tile = h(
     "button",
-    { className: "tile", onclick: () => showGame(game) },
+    {
+      className: `tile ${on && selecting.chosen.has(game.id) ? "chosen" : ""}`,
+      "aria-pressed": on ? String(selecting.chosen.has(game.id)) : undefined,
+      onclick: () => (selecting.isOn() ? selecting.toggle(game) : showGame(game)),
+    },
     cover(game, library.coverOf(game), [
       h(
         "div",
@@ -70,12 +114,23 @@ function gameTile(game) {
         state === "error" && h("span", {}, "Failed"),
         ["queued", "waiting"].includes(state) && h("span", {}, state === "queued" ? "In line" : "Waiting"),
       ),
-      state === "active" && h("div", { className: "load" }, h("i", { style: `width:${percent(game)}%` })),
+      state === "active" && progressBar(game),
+      on && h("div", { className: "tick" }, selecting.chosen.has(game.id) && icon("check")),
     ]),
     h("h2", {}, game.favourite && "♥ ", game.title),
     h("p", { className: "sub" }, game.author || " "),
   );
+  return holdable(tile, () => !selecting.isOn() && selectGames(game));
 }
+
+const selectGames = (first) => selecting.start({ list: shelfList, first, draw: () => settings.tab === "library" && screen.update() });
+
+const eye = () =>
+  categories.hasHidden() &&
+  iconButton(categories.showHidden ? "eye" : "hidden", categories.showHidden ? "Hide the hidden categories" : "Show the hidden categories", () => {
+    categories.toggleHidden();
+    draw();
+  }, { className: `icon ${categories.showHidden ? "on" : ""}` });
 
 function start(game) {
   if (game.kind === "images") return readPages(game);
@@ -104,7 +159,7 @@ const SHELF_SORTS = {
   stars: ["Your rating", (a, b) => b.stars - a.stars || a.title.localeCompare(b.title)],
 };
 const SHOWS = {
-  all: ["All", () => true],
+  all: ["Any status", () => true],
   offline: ["Offline", library.isReady],
   playing: ["Playing", (g) => g.status === "playing"],
   plan: ["Want to play", (g) => g.status === "plan"],
@@ -113,9 +168,17 @@ const SHOWS = {
   update: ["Updates", (g) => g.update],
 };
 
+// What the chosen category holds
+function shelfGames() {
+  const { shelf: place } = settings;
+  return [...library.games.values()]
+    .filter(categories.isVisible)
+    .filter((g) => place === "all" || (place === "none" ? categories.hasNone(g) : g.categories?.includes(place)));
+}
+
 function shelfList() {
   const words = shelf.text.toLowerCase().split(/\s+/).filter(Boolean);
-  return [...library.games.values()]
+  return shelfGames()
     .filter(SHOWS[settings.libraryShow][1])
     .filter((g) => {
       const text = `${g.title} ${g.author} ${g.tags.join(" ")} ${g.notes}`.toLowerCase();
@@ -130,12 +193,13 @@ function libraryScreen() {
   const grid = h("div", { className: "grid" });
   const fill = () => {
     const list = shelfList();
-    grid.replaceChildren(...list.map(gameTile));
-    if (list.length === 0) {
-      grid.replaceChildren();
-      empty.hidden = false;
-    } else empty.hidden = true;
+    keyed(grid, list, tileLook, gameTile);
+    for (const game of list) if (game.dl?.state === "active") showProgress(grid, game);
+    empty.hidden = list.length > 0;
   };
+  const shelves = categories.categories().filter(({ hidden }) => !hidden || categories.showHidden);
+  if (settings.shelf !== "all" && settings.shelf !== "none" && !shelves.some(({ id }) => id === settings.shelf)) settings.shelf = "all";
+  const shelfChip = (id, name) => h("button", { className: `chip ${settings.shelf === id ? "on" : ""}`, onclick: async () => (await set({ shelf: id }), draw()) }, name);
   const none = library.games.size === 0;
   const empty = h(
     "div",
@@ -153,6 +217,8 @@ function libraryScreen() {
         const list = shelfList();
         if (list.length > 0) showGame(list[Math.floor(Math.random() * list.length)]);
       }),
+      eye(),
+      !none && iconButton("select", "Select several", () => selectGames()),
       iconButton("plus", "Add an ICYOA", addSheet),
     ),
     !installed() && !settings.hinted && /iP(hone|ad|od)/.test(navigator.userAgent) &&
@@ -163,12 +229,22 @@ function libraryScreen() {
         h("button", { className: "chip", style: "justify-self:start", onclick: async () => (await set({ hinted: true }), draw()) }, "Got it"),
       ),
     !none && h("input", { className: "field", type: "search", placeholder: "Search your library", ariaLabel: "Search your library", value: shelf.text, oninput: (e) => ((shelf.text = e.target.value), fill()) }),
+    !none && categories.categories().length > 0 &&
+      h(
+        "div",
+        { className: "bar shelves" },
+        shelfChip("all", "All"),
+        shelves.map(({ id, name }) => shelfChip(id, name)),
+        [...library.games.values()].some((g) => categories.isVisible(g) && categories.hasNone(g)) && shelfChip("none", "Uncategorised"),
+        h("button", { className: "chip", onclick: () => categories.manage(draw) }, "Edit"),
+      ),
     !none &&
       h(
         "div",
         { className: "bar" },
+        categories.categories().length === 0 && h("button", { className: "chip", onclick: () => categories.manage(draw) }, "+ Categories"),
         Object.entries(SHOWS)
-          .filter(([id, [, test]]) => id === "all" || id === settings.libraryShow || [...library.games.values()].some(test))
+          .filter(([id, [, test]]) => id === "all" || id === settings.libraryShow || shelfGames().some(test))
           .map(([id, [name]]) => h("button", { className: `chip ${settings.libraryShow === id ? "on" : ""}`, onclick: async () => (await set({ libraryShow: id }), draw()) }, name)),
         select(Object.entries(SHELF_SORTS).map(([id, [name]]) => [id, name]), settings.librarySort, "Sort by", async (v) => (await set({ librarySort: v }), draw())),
       ),
@@ -420,7 +496,7 @@ function showGame(game) {
             {},
             h("p", {}, game.author || "Unknown author"),
             h("p", { className: "sub" }, game.opened ? `Played ${ago(game.opened)}` : "Not played yet"),
-            h("p", { className: "sub" }, stateText(game)),
+            stateLine(game),
             ready && game.dl.copyFrom && h("p", { className: "sub" }, `Saved copy from ${day(game.dl.copyFrom)}`),
             h(
               "div",
@@ -429,7 +505,7 @@ function showGame(game) {
             ),
           ),
         ),
-        state === "active" && h("div", { className: "load", style: "position:static;border-radius:3px;overflow:hidden" }, h("i", { style: `width:${percent(game)}%` })),
+        state === "active" && h("div", { className: "flat" }, progressBar(game)),
         h(
           "div",
           { className: "row" },
@@ -453,6 +529,7 @@ function showGame(game) {
         game.kind !== "images" && h("button", { className: "button", onclick: () => buildsSheet(game) }, icon("builds"), "Builds"),
         game.url && h("button", { className: "button", onclick: () => openOnline(game.url) }, "Play online"),
         h("div", { className: "chips" }, Object.entries(STATUS).map(([id, name]) => h("button", { className: `chip ${game.status === id ? "on" : ""}`, onclick: () => library.save(game, { status: id }) }, name))),
+        h("button", { className: "button", onclick: () => categories.assign([game]) }, icon("folder"), categories.categories().filter(({ id }) => game.categories?.includes(id)).map(({ name }) => name).join(", ") || "Add to a category"),
         h("textarea", { className: "field", placeholder: "Notes", ariaLabel: "Notes", value: game.notes, onchange: (e) => db.put("games", Object.assign(game, { notes: e.target.value })) }),
         about(game.about),
         game.tags.length > 0 && tagChips(game.tags, close),
@@ -463,7 +540,7 @@ function showGame(game) {
           ready && game.url && !busy && h("button", { className: "item", onclick: () => download(game, { update: true }) }, "Download again"),
           ready && !game.fromFile && h("button", { className: "item", onclick: async () => (await ask("Remove the download?", "Your builds and notes stay. You can download it again later.", "Remove")) && library.removeDownload(game) }, "Remove download"),
           h("button", { className: "item", style: "color:var(--bad)", onclick: async () => {
-            if (!(await ask("Delete from your library?", "This also deletes its download, builds and notes.", "Delete"))) return;
+            if (!(await ask("Delete from your library?", "Its download, notes and unsaved picks go too. Saved builds stay in Builds.", "Delete"))) return;
             await downloads.cancel(game);
             await library.remove(game);
             close();
@@ -473,9 +550,14 @@ function showGame(game) {
     },
     () => stop(),
   );
-  // Typing in the notes shouldn't be interrupted by a download
+  let look = JSON.stringify(game);
   stop = library.onChange(({ detail }) => {
-    if (detail === game.id && library.games.has(game.id) && document.activeElement?.tagName !== "TEXTAREA") page.draw();
+    if (detail !== game.id || !library.games.has(game.id)) return;
+    const now = JSON.stringify(game);
+    // Typing in the notes shouldn't be interrupted by a download
+    if (now === look || document.activeElement?.tagName === "TEXTAREA") return showProgress(page.body, game);
+    look = now;
+    page.draw();
   });
 }
 
@@ -607,31 +689,38 @@ function downloadsScreen() {
       { className: "item" },
       h("button", { className: "row grow", onclick: () => showGame(game) },
         cover(game, library.coverOf(game)),
-        h("div", { className: "grow" }, h("p", {}, game.title), h("p", { className: "sub" }, stateText(game)),
-          state === "active" && h("div", { className: "load" }, h("i", { style: `width:${percent(game)}%` }))),
+        h("div", { className: "grow" }, h("p", {}, game.title), stateLine(game),
+          state === "active" && progressBar(game)),
       ),
       ["queued", "active", "waiting"].includes(state) && iconButton("close", "Cancel", () => downloads.cancel(game)),
       state === "error" && iconButton("refresh", "Try again", () => download(game, { update: true })),
     );
   };
+  let look;
   const fill = () => {
     const games = [...library.games.values()];
+    const now = JSON.stringify(games.map((g) => [g.id, g.title, g.dl, library.coverOf(g), categories.isVisible(g)]));
+    if (now === look) {
+      for (const game of games) if (game.dl?.state === "active") showProgress(body, game);
+      return;
+    }
+    look = now;
     const busy = games.filter((g) => ["active", "queued", "waiting"].includes(g.dl?.state)).sort((a, b) => (b.dl.state === "active") - (a.dl.state === "active"));
     const failed = games.filter((g) => g.dl?.state === "error");
-    const kept = games.filter((g) => library.isReady(g) && !busy.includes(g) && !failed.includes(g)).sort((a, b) => (b.dl.bytes ?? 0) - (a.dl.bytes ?? 0));
+    const kept = games.filter((g) => library.isReady(g) && categories.isVisible(g) && !busy.includes(g) && !failed.includes(g)).sort((a, b) => (b.dl.bytes ?? 0) - (a.dl.bytes ?? 0));
     const part = (title, list) => list.length > 0 && [h("h3", {}, title), h("div", { className: "list" }, list.map(line))];
-    body.replaceChildren(
-      ...[
+    const parts = [
         part("Now", busy),
         part("Didn't work", failed),
         part(`On this device, ${bytes(kept.reduce((sum, g) => sum + (g.dl.bytes ?? 0), 0))}`, kept),
         busy.length > 0 && h("p", { className: "sub" }, "Keep the app open while it downloads. If you leave, it goes on when you come back."),
         games.every((g) => !g.dl?.state) && h("div", { className: "empty" }, h("h2", {}, "No downloads"), h("p", {}, "Downloaded ICYOAs work without a connection.")),
-      ].flat(Infinity).filter(Boolean),
-    );
+    ].flat(Infinity).filter(Boolean);
+    keepImages(body, parts);
+    body.replaceChildren(...parts);
   };
   fill();
-  return { screen: [h("div", { className: "head" }, h("h1", {}, "Downloads")), body], update: fill };
+  return { screen: [h("div", { className: "head" }, h("h1", {}, "Downloads"), eye()), body], update: fill };
 }
 
 // Settings
@@ -730,14 +819,23 @@ function settingsScreen() {
   };
 }
 
+const buildsScreen = () => buildshelf.screen({ settings, set, cover, select, eye, playBuild: play, findAgain: async (build, game) => {
+  if (game) return showGame(game);
+  const item = build.from.cafe && catalog.find(build.from.cafe);
+  return item ? showItem(item) : build.from.url ? addLink(build.from.url) : toast("This ICYOA isn't in the catalogue any more");
+} });
+
 // Tabs
-const TABS = { library: ["Library", libraryScreen], browse: ["Browse", browseScreen], downloads: ["Downloads", downloadsScreen], settings: ["Settings", settingsScreen] };
+const TABS = { library: ["Library", libraryScreen], browse: ["Browse", browseScreen], builds: ["Builds", buildsScreen], downloads: ["Downloads", downloadsScreen], settings: ["Settings", settingsScreen] };
 const ICONS = { downloads: "download" };
 let screen;
 const places = {};
 
+let tabsLook;
 function drawTabs() {
   const busy = [...library.games.values()].filter((g) => ["active", "queued", "waiting"].includes(g.dl?.state)).length;
+  if (tabsLook === `${settings.tab} ${busy}`) return;
+  tabsLook = `${settings.tab} ${busy}`;
   document.getElementById("tabs").replaceChildren(
     ...Object.entries(TABS).map(([id, [name]]) =>
       h("button", { onclick: () => (settings.tab === id ? view.scrollTo({ top: 0, behavior: "smooth" }) : go(id)), "aria-current": settings.tab === id ? "page" : undefined },
@@ -750,7 +848,9 @@ function draw() {
   const top = view.scrollTop;
   screen?.leave?.();
   screen = TABS[settings.tab][1]();
-  view.replaceChildren(...screen.screen.flat(Infinity).filter(Boolean));
+  const parts = screen.screen.flat(Infinity).filter(Boolean);
+  keepImages(view, parts);
+  view.replaceChildren(...parts);
   view.scrollTop = top;
   drawTabs();
 }
@@ -786,6 +886,7 @@ async function setUpOffline() {
 
 async function main() {
   await Promise.all([loadSettings(), library.open(), catalog.restore()]);
+  categories.setUp(settings, set);
   if (!TABS[settings.tab]) settings.tab = "library";
   let waiting = false;
   library.onChange(() => {
