@@ -9,6 +9,12 @@ const TEST = new URL("shortcut-test.json", location.href).href;
 const PENDING = "handing";
 const isApple = /iPhone|iPad|Macintosh/.test(navigator.userAgent);
 const runShortcut = (address) => `shortcuts://run-shortcut?name=${NAME}&input=text&text=${encodeURIComponent(address)}`;
+// A link always opens the Shortcuts app. From the share sheet the shortcut runs on top of this one.
+const canShare = typeof navigator.share === "function";
+const shareAddress = (address) =>
+  navigator.share({ url: address }).catch((error) => {
+    if (error.name !== "AbortError") toast("The share sheet didn't open");
+  });
 const nameOf = (address) => decodeURIComponent(new URL(address).pathname.split("/").at(-1)) || "the page";
 const projectOf = (game) =>
   /\.json$/i.test(new URL(game.url).pathname) ? game.url.replace(/[?#].*$/, "") : `${folderOf(game.url)}project.json`;
@@ -148,12 +154,15 @@ export function handOver(game, { settings, set, skipped = [] }) {
       return [
         h("p", {}, isFirst ? "Copy the file, come back, and paste it here. The pictures are then fetched for you." : `This one keeps its project somewhere else. Do the same for ${name}.`),
         h("ol", { className: "steps" },
-          h("li", {}, h("a", { className: "button main", href: runShortcut(wanted), onclick: keepPlace }, `Copy ${name}`), h("p", { className: "sub" }, "Your shortcut opens and gets it. When it's done, tap the small arrow at the top left to come back.")),
+          settings.shortcutStays && canShare
+            ? h("li", {}, h("button", { className: "button main", onclick: () => (keepPlace(), shareAddress(wanted)) }, `Copy ${name}`), h("p", { className: "sub" }, `Pick ${NAME} in the list that opens. Wait until it's done.`))
+            : h("li", {}, h("a", { className: "button main", href: runShortcut(wanted), onclick: keepPlace }, `Copy ${name}`), h("p", { className: "sub" }, "Your shortcut opens and gets it. When it's done, tap the small arrow at the top left to come back.")),
           h("li", {}, h("button", { className: "button main", onclick: paste }, "Paste")),
         ),
         h("div", { className: "chips" },
           !needsShortcut && notThere,
           !needsShortcut && h("button", { className: "chip", onclick: () => ((byShare = true), draw()) }, "Save as a file instead"),
+          canShare && h("button", { className: "chip", onclick: () => staySheet({ settings, set, done: draw }) }, settings.shortcutStays ? "Not in the list?" : "Stay in this app"),
           h("button", { className: "chip", onclick: () => shortcutSheet({ settings, set, done: draw }) }, "Fix the shortcut")),
       ];
     }
@@ -170,6 +179,24 @@ export function handOver(game, { settings, set, skipped = [] }) {
     ];
   }, () => remember());
   return view;
+}
+
+function staySheet({ settings, set, done }) {
+  const choose = async (close, shortcutStays) => {
+    await set({ shortcutStays });
+    close();
+    done();
+  };
+  return sheet("Stay in this app", (close) => [
+    h("p", {}, "From the share sheet, the shortcut runs without opening the Shortcuts app. Switch that on once:"),
+    h("ol", { className: "steps" },
+      h("li", {}, h("a", { className: "chip on", href: `shortcuts://open-shortcut?name=${NAME}` }, "Open the shortcut")),
+      h("li", {}, h("p", {}, "Tap the ⓘ button for its details, and turn on Show in Share Sheet"), h("p", { className: "sub" }, "Then tap Done and come back.")),
+      h("li", {}, h("button", { className: "chip on", onclick: () => choose(close, true) }, settings.shortcutStays ? "It's on" : "Use the share sheet")),
+    ),
+    h("p", { className: "sub" }, `If ${NAME} isn't in the list, scroll down to Edit Actions and add it. There you can also move it to the top.`),
+    settings.shortcutStays && h("button", { className: "chip", style: "justify-self:start", onclick: () => choose(close, false) }, "Go back to opening Shortcuts"),
+  ]);
 }
 
 export function shortcutSheet({ settings, set, done }) {
