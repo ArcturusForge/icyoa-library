@@ -50,7 +50,8 @@ export function folderOf(address) {
   return url.href;
 }
 
-export async function findProject(address, { signal, onProgress } = {}) {
+// `readText` is for files that come from somewhere else. It gives nothing for a file that isn't there.
+export async function findProject(address, { signal, onProgress, readText = (url) => loadText(url, { signal }) } = {}) {
   const tried = new Set();
   let failure;
 
@@ -58,7 +59,7 @@ export async function findProject(address, { signal, onProgress } = {}) {
     if (tried.has(url)) return undefined;
     tried.add(url);
     try {
-      return await loadText(url, { signal });
+      return await readText(url);
     } catch (error) {
       if (error instanceof HttpError && error.status >= 400 && error.status < 500) return undefined;
       if (error instanceof BlockedError || error instanceof ConnectionError) failure ??= error;

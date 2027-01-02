@@ -111,6 +111,10 @@ select.chip { appearance: none; -webkit-appearance: none; }
 .steps { margin: 0; padding-left: 22px; display: grid; gap: 14px; }
 .steps li { padding-left: 4px; }
 .steps li > * + * { margin-top: 6px; }
+.steps .button { width: 100%; }
+a.button { text-decoration: none; }
+.names { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.names li { background: var(--card); border: 1px solid var(--line); border-radius: 9px; padding: 7px 11px; font-weight: 600; }
 a.chip { display: inline-block; color: inherit; text-decoration: none; }
 a.chip.on { color: var(--on-pick); }
 .preview { display: block; width: 100%; border-radius: 12px; }

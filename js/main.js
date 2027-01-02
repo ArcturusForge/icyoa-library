@@ -3,7 +3,8 @@ import * as catalog from "./catalog.js";
 import * as categories from "./categories.js";
 import * as db from "./db.js";
 import * as downloads from "./download.js";
-import { attachFile, importFiles, makeBackup } from "./files.js";
+import { importFiles, makeBackup } from "./files.js";
+import { handOver, shortcutSheet, unfinished } from "./hand.js";
 import * as library from "./library.js";
 import { canRead, isOpen, setRelay, tryRelay } from "./net.js";
 import { buildsSheet, play, readPages } from "./player.js";
@@ -464,7 +465,7 @@ function showItem(item) {
         const game = await library.addFromCatalog(item);
         close();
         showGame(game);
-        sheet("Download by hand", (closeGuide) => byHand(game, closeGuide));
+        byHand(game);
       } }, icon("download"), "Get by hand"),
       h("button", { className: "button", onclick: async () => {
         await library.addFromCatalog(item);
@@ -475,7 +476,7 @@ function showItem(item) {
     about(item.about),
     tagChips(item.tags, close),
     mightSave(item) && !canSave(item) && h("p", { className: "sub" }, "This one is on a site of its own, which may not allow downloads."),
-    !mightSave(item) && h("p", { className: "sub" }, item.icc ? "This site doesn't let apps download, and there is no saved copy. You can hand over its file yourself, which takes a few taps." : "This one is custom made, so it can only be played online."),
+    !mightSave(item) && h("p", { className: "sub" }, item.icc ? "This site doesn't let apps download, and there is no saved copy. You can hand over its file yourself, with copy and paste or as a file." : "This one is custom made, so it can only be played online."),
     h("button", { className: `button ${canSave(item) || (item.icc && !mightSave(item)) ? "" : "main"}`, onclick: () => openOnline(item.kind === "images" ? catalog.pageUrl(item) : item.url || catalog.pageUrl(item)) }, "Play online"),
     (item.source === "cafe" || item.post) && h("button", { className: "button", onclick: () => openOnline(catalog.pageUrl(item)) }, item.source === "cafe" ? "Comments on cyoa.cafe" : "Original post"),
     like.length > 0 && h("h3", {}, "Similar"),
@@ -567,27 +568,12 @@ function showGame(game) {
   });
 }
 
-// The file that holds a whole ICYOA, for most of them
-function projectAddress(game) {
-  const url = new URL(game.url);
-  url.hash = url.search = "";
-  if (/\.json$/i.test(url.pathname)) return url.href;
-  if (!url.pathname.endsWith("/") && !/\.\w+$/.test(url.pathname)) url.pathname += "/";
-  return new URL("project.json", url).href;
-}
+const byHand = (game, skipped) => handOver(game, { settings, set, skipped });
 
-const byHand = (game, done) => [
-  h("p", {}, "This site only shows its files to people, not to apps. So open the file yourself and hand it over. The pictures are then fetched for you."),
-  h("ol", { className: "steps" },
-    h("li", {}, h("a", { className: "chip on", href: projectAddress(game), target: "_blank", rel: "noopener" }, "Open project.json"), h("p", { className: "sub" }, "A page full of text opens. Big ones take a moment.")),
-    h("li", {}, h("p", {}, "Tap Share, then Save to Files"), h("p", { className: "sub" }, "Or hold the button above and choose Download Linked File, if your device offers that.")),
-    h("li", {}, h("button", { className: "chip on", onclick: () => pickFiles(game, done) }, "Choose the saved file")),
-  ),
-  h("p", { className: "sub" }, "Page not found? Then this one keeps its project somewhere else, and only a relay can get it."),
-  h("button", { className: "chip", style: "justify-self:start", onclick: relaySheet }, "Set up a relay, so this goes by itself"),
-];
-
-const blockedHelp = (game) => h("div", { className: "notice" }, ...byHand(game));
+const blockedHelp = (game) =>
+  h("div", { className: "notice" },
+    h("p", {}, "This site doesn't let apps download its files, but you can hand them over yourself."),
+    h("button", { className: "chip on", style: "justify-self:start", onclick: () => byHand(game) }, "Get by hand"));
 
 function editSheet(game) {
   sheet("Edit details", (close) => {
@@ -621,18 +607,13 @@ function editSheet(game) {
 }
 
 // Adding by link or file
-function pickFiles(game, done) {
-  const input = h("input", { type: "file", multiple: !game, hidden: true, onchange: async () => {
+function pickFiles() {
+  const input = h("input", { type: "file", multiple: true, hidden: true, onchange: async () => {
     input.remove();
     if (input.files.length === 0) return;
     askToKeep();
     toast("Importing");
     try {
-      if (game && !/\.zip$/i.test(input.files[0].name)) {
-        await attachFile(game, input.files[0]);
-        done?.();
-        return toast("Ready to play");
-      }
       const { added, failed } = await importFiles(input.files);
       await loadSettings();
       for (const text of failed) toast(text);
@@ -839,6 +820,7 @@ function settingsScreen() {
           for (const game of list) await download(game);
           return go("downloads");
         }),
+        line("Copy shortcut", settings.shortcut ? "On. Gets files from Neocities for you to paste" : "Get files from Neocities with copy and paste", () => shortcutSheet({ settings, set, done: draw })),
         line("Relay for blocked sites", settings.relay ? "On" : "Off", relaySheet),
       ),
       h("h3", {}, "Backup"),
@@ -940,6 +922,11 @@ async function main() {
   draw();
   setUpOffline().catch((error) => console.warn("Offline use isn't available", error));
   downloads.resume();
+  const started = unfinished();
+  if (started && library.games.has(started.id)) {
+    showGame(library.games.get(started.id));
+    byHand(library.games.get(started.id), started.skipped);
+  }
   const again = () => !document.hidden && downloads.resume();
   addEventListener("online", again);
   document.addEventListener("visibilitychange", again);

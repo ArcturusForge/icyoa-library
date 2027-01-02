@@ -3,7 +3,7 @@ import * as db from "./db.js";
 import { storeProject } from "./download.js";
 import * as library from "./library.js";
 import { HttpError, load } from "./net.js";
-import { findInScript, folderOf, parseProject, titleOf } from "./project.js";
+import { findInScript, findProject, parseProject, titleOf } from "./project.js";
 import { ZipWriter, readZip } from "./zip.js";
 import { LOCAL, findInZip, typeOf } from "./zipped.js";
 
@@ -57,14 +57,31 @@ const fromWeb = (url) => {
   return load(url);
 };
 
-// For an ICYOA whose site doesn't allow downloads. Its pictures can still be fetched from there.
-export async function attachFile(game, file) {
-  const text = await file.text();
-  const data = parseProject(text) ?? findInScript(text);
-  if (!data) throw new Error(`${file.name}: this isn't an ICC project`);
-  const found = { data, base: folderOf(game.url), size: text.length };
+class NeedFile extends Error {
+  constructor(url) {
+    super(`Needs ${url}`);
+    this.url = url;
+  }
+}
+
+// For an ICYOA whose site doesn't allow downloads. `handed` has the text of the files that the user
+// got, or nothing for those that don't exist. Gives the address of the next one it needs, if any.
+// The pictures can still be fetched from the site.
+export async function takeHanded(game, handed) {
+  const readText = async (url) => {
+    if (!handed.has(url)) throw new NeedFile(url);
+    return handed.get(url);
+  };
+  let found;
+  try {
+    found = await findProject(game.url, { readText });
+  } catch (error) {
+    if (error instanceof NeedFile) return error.url;
+    throw error;
+  }
   await keep(game, (cache) => storeProject(game, cache, found, load), false);
-  return library.save(game, { fromFile: true });
+  await library.save(game, { fromFile: true });
+  return undefined;
 }
 
 async function addZip(file) {
