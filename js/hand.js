@@ -14,23 +14,30 @@ const projectOf = (game) =>
   /\.json$/i.test(new URL(game.url).pathname) ? game.url.replace(/[?#].*$/, "") : `${folderOf(game.url)}project.json`;
 const isPage = (text) => /^\s*(<!--[\s\S]*?-->\s*)?<(!doctype|html|head)/i.test(text);
 
-// Safari asks for permission with a small bubble. When that fails there is still a box to paste in.
-// What gets pasted is never shown, because drawing that much text is slow.
+// Safari asks for permission with a small bubble, and only gives text. Copy in the share menu copies
+// a file, which at most arrives by pasting in a box. What gets pasted is never shown, because drawing
+// that much text is slow.
 async function readClipboard() {
+  let hint = "Hold in the box and choose Paste.";
   try {
-    return await navigator.clipboard.readText();
+    const text = await navigator.clipboard.readText();
+    if (text.trim()) return text;
+    hint = "What you copied is a file, not text. Hold in the box and choose Paste. If Paste isn't there, your device doesn't allow that: use Save to Files instead of Copy, and choose the file here.";
   } catch {
-    return new Promise((resolve) => {
-      const box = h("textarea", { className: "field", rows: 3, placeholder: "Hold here and choose Paste", ariaLabel: "Paste here" });
-      const { close } = sheet("Paste", () => [box], () => resolve(undefined));
-      box.addEventListener("paste", (event) => {
-        event.preventDefault();
-        resolve(event.clipboardData.getData("text/plain"));
-        close();
-      });
-      box.focus();
-    });
+    // Not allowed, or not possible here
   }
+  return new Promise((resolve) => {
+    const box = h("div", { className: "field pastebox", contentEditable: "true", role: "textbox", ariaLabel: "Paste here" });
+    const { close } = sheet("Paste", () => [h("p", {}, hint), box], () => resolve(undefined));
+    box.addEventListener("beforeinput", (event) => event.preventDefault());
+    box.addEventListener("paste", (event) => {
+      event.preventDefault();
+      const [file] = event.clipboardData.files;
+      resolve(file ? file.text() : event.clipboardData.getData("text/plain"));
+      close();
+    });
+    box.focus();
+  });
 }
 
 const chosenFile = () =>
@@ -139,10 +146,10 @@ export function handOver(game, { settings, set, skipped = [] }) {
     return [
       h("p", {}, isFirst ? "This site only shows its files to people, not to apps. So get the file yourself and hand it over. The pictures are then fetched for you." : `This one keeps its project somewhere else. Do the same for ${name}.`),
       h("ol", { className: "steps" },
-        h("li", {}, h("a", { className: "button main", href: wanted, target: "_blank", rel: "noopener", onclick: keepPlace }, `Open ${name}`), h("p", { className: "sub" }, "When you see its text, tap Share, then Save to Files. Close it to come back here.")),
+        h("li", {}, h("a", { className: "button main", href: wanted, target: "_blank", rel: "noopener", onclick: keepPlace }, `Open ${name}`), h("p", { className: "sub" }, "When you see its text, tap Share, then Save to Files. Not Copy, which copies it as a file. Then close it to come back here.")),
         h("li", {}, h("button", { className: "button main", onclick: choose }, "Choose the saved file")),
       ),
-      h("div", { className: "chips" }, notThere, h("button", { className: "chip", onclick: paste }, "Paste its text instead")),
+      h("div", { className: "chips" }, notThere, h("button", { className: "chip", onclick: paste }, "Paste instead")),
       isApple && (settings.shortcut
         ? h("button", { className: "chip", style: "justify-self:start", onclick: () => ((byShare = false), draw()) }, "Use the shortcut")
         : h("div", { className: "notice", style: "margin:0" }, h("p", {}, "Copy and paste is quicker: a shortcut can copy the file for you, without the share menu or Files."), h("button", { className: "chip on", style: "justify-self:start", onclick: () => shortcutSheet({ settings, set, done: () => ((byShare = false), draw()) }) }, "Set it up once"))),
