@@ -32,17 +32,19 @@ async function shrink(src, width, tallest = width * 2, encode = (canvas) => canv
 }
 
 const LIGHT = 700_000;
+const BIG = 1024;
 
-// The picture as it is, unless it's heavy
+// The picture as it is, unless it's heavy or wider than it needs to be
 async function keepBig(address, src) {
   try {
     const response = await fetch(src);
     let blob = response.ok ? await response.blob() : undefined;
     if (!blob?.size || /^text\//.test(blob.type)) return false;
-    if (blob.size > LIGHT && !/gif|svg/.test(blob.type)) {
+    if (!/gif|svg/.test(blob.type)) {
       const own = URL.createObjectURL(blob);
       const toBlob = (canvas) => new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
-      const smaller = await shrink(own, 1400, 8000, toBlob);
+      const wide = await loadImage(own).then((image) => image.naturalWidth > BIG, () => false);
+      const smaller = (wide || blob.size > LIGHT) && (await shrink(own, BIG, 8000, toBlob));
       URL.revokeObjectURL(own);
       if (smaller && smaller.size < blob.size) blob = smaller;
     }
