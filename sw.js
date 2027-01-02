@@ -1,7 +1,11 @@
 // Serves the app and the downloaded ICYOAs, also without a connection.
-const VERSION = "2b906f9847";
+const VERSION = "d2bcc1aeb9";
 const FILES = [
   "app.css",
+  "fonts/OpenDyslexic-Bold-Italic.woff2",
+  "fonts/OpenDyslexic-Bold.woff2",
+  "fonts/OpenDyslexic-Italic.woff2",
+  "fonts/OpenDyslexic-Regular.woff2",
   "icons/180.png",
   "icons/192.png",
   "icons/512.png",

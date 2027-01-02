@@ -8,12 +8,21 @@ const BUILT_IN = [
   [OWN, "Its own fonts", ""],
   ["system", "System", "-apple-system, system-ui, sans-serif"],
   ["rounded", "Rounded", "ui-rounded, 'SF Pro Rounded', 'Arial Rounded MT Bold', system-ui, sans-serif"],
+  ["dyslexic", "OpenDyslexic", "'library-dyslexic', system-ui, sans-serif"],
   ["verdana", "Verdana", "Verdana, 'DejaVu Sans', sans-serif"],
   ["avenir", "Avenir Next", "'Avenir Next', Avenir, 'Segoe UI', sans-serif"],
   ["serif", "Book", "ui-serif, 'New York', 'Iowan Old Style', Georgia, serif"],
   ["georgia", "Georgia", "Georgia, 'DejaVu Serif', serif"],
   ["typewriter", "Typewriter", "'American Typewriter', 'Courier New', monospace"],
   ["mono", "Monospace", "ui-monospace, Menlo, Consolas, monospace"],
+];
+
+// Comes with the app, see the fonts folder
+const DYSLEXIC = [
+  ["Regular", { weight: "400" }],
+  ["Italic", { weight: "400", style: "italic" }],
+  ["Bold", { weight: "700" }],
+  ["Bold-Italic", { weight: "700", style: "italic" }],
 ];
 
 let settings;
@@ -31,15 +40,27 @@ const find = (id) => all().find(([known]) => known === id) ?? BUILT_IN[0];
 const idFor = (game) => game?.font ?? settings.font ?? OWN;
 export const fontName = (game) => find(idFor(game))[1];
 
-// Makes a font file of the user available in a page
+// The files of a font that isn't on the device already
+async function filesOf(id) {
+  if (id === "dyslexic") {
+    return Promise.all(DYSLEXIC.map(async ([name, look]) => {
+      const response = await fetch(new URL(`fonts/OpenDyslexic-${name}.woff2`, location.href));
+      if (!response.ok) throw new Error(`No ${name}`);
+      return [await response.arrayBuffer(), look];
+    }));
+  }
+  const file = added().some((font) => font.id === id) && (await (await caches.open("fonts")).match(address(id)));
+  return file ? [[await file.arrayBuffer(), {}]] : [];
+}
+
+// Makes a font available in a page
 async function provide(page, id) {
-  if (!added().some((font) => font.id === id)) return;
   const family = familyOf(id);
-  if ([...page.fonts].some((font) => font.family.replace(/["']/g, "") === family)) return;
-  const file = await (await caches.open("fonts")).match(address(id));
-  if (!file) return;
-  const font = new page.defaultView.FontFace(family, await file.arrayBuffer());
-  page.fonts.add(await font.load());
+  const isThere = () => [...page.fonts].some((font) => font.family.replace(/["']/g, "") === family);
+  if (isThere()) return;
+  const files = await filesOf(id);
+  const fonts = await Promise.all(files.map(([data, look]) => new page.defaultView.FontFace(family, data, look).load()));
+  if (!isThere()) fonts.forEach((font) => page.fonts.add(font));
 }
 
 // Icons are drawn with a font as well, those keep theirs
@@ -91,7 +112,7 @@ export function fontSheet(game, changed) {
     };
     const line = (id, name, family, chosen) => {
       const own = added().some((font) => font.id === id);
-      if (own) provide(document, id).catch(() => {});
+      if (own || id === "dyslexic") provide(document, id).catch(() => {});
       return h("div", { className: "item" },
         h("button", { className: "grow fontname", style: family && `font-family:${family}`, ariaPressed: String(chosen), onclick: () => choose(id) }, name),
         chosen && h("span", { className: "chosen", ariaHidden: "true" }, "✓"),

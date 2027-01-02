@@ -5,7 +5,7 @@ import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 
 const root = new URL("../", import.meta.url);
 const list = ["index.html", "app.css", "manifest.webmanifest"];
-for (const folder of ["js", "icons", "player"]) {
+for (const folder of ["js", "icons", "fonts", "player"]) {
   for (const entry of readdirSync(new URL(folder, root), { recursive: true, withFileTypes: true })) {
     const path = `${entry.parentPath ?? entry.path}/${entry.name}`.replaceAll("\\", "/").split(root.pathname).at(-1);
     // Browsers that need the legacy files are too old for the app itself
