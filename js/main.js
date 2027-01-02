@@ -3,6 +3,7 @@ import * as catalog from "./catalog.js";
 import * as categories from "./categories.js";
 import * as db from "./db.js";
 import * as downloads from "./download.js";
+import * as fonts from "./fonts.js";
 import { importFiles, makeBackup } from "./files.js";
 import { handOver, shortcutSheet, unfinished } from "./hand.js";
 import * as library from "./library.js";
@@ -797,6 +798,8 @@ function settingsScreen() {
         }),
         toggle("Blur 18+ covers", "", settings.blur, async (e) => (await set({ blur: e.target.checked }), draw())),
       ),
+      h("h3", {}, "Reading"),
+      h("div", { className: "list" }, line("Font in ICYOAs", fonts.fontName(), () => fonts.fontSheet(undefined, draw))),
       h("h3", {}, "Downloads"),
       h(
         "div",
@@ -907,6 +910,7 @@ async function setUpOffline() {
 async function main() {
   await Promise.all([loadSettings(), library.open(), catalog.restore()]);
   categories.setUp(settings, set);
+  fonts.setUp(settings, set);
   if (!TABS[settings.tab]) settings.tab = "library";
   let waiting = false;
   library.onChange(() => {

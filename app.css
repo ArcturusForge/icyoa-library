@@ -114,6 +114,8 @@ select.chip { appearance: none; -webkit-appearance: none; }
 .steps .button { width: 100%; }
 a.button { text-decoration: none; }
 .pastebox { min-height: 92px; -webkit-user-select: text; user-select: text; }
+.fontname { text-align: left; min-height: 30px; }
+.chosen { color: var(--pick); font-weight: 700; }
 .names { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; }
 .names li { background: var(--card); border: 1px solid var(--line); border-radius: 9px; padding: 7px 11px; font-weight: 600; }
 a.chip { display: inline-block; color: inherit; text-decoration: none; }

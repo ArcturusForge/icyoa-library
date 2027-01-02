@@ -1,5 +1,6 @@
 // Playing a downloaded ICYOA. Picks are saved as they are made, and come back the next time.
 import { isIncomplete, keepBuild } from "./builds.js";
+import { applyFont, fontName, fontSheet } from "./fonts.js";
 import * as library from "./library.js";
 import { ago, ask, closeLayer, copy, h, icon, iconButton, openLayer, share, sheet, toast } from "./ui.js";
 
@@ -50,6 +51,7 @@ export async function play(game, build) {
       style.textContent = "#app img{display:none!important}#app *{background-image:none!important}";
       page.head.append(style);
     }
+    applyFont(page, game);
   }
 
   async function start() {
@@ -198,6 +200,7 @@ export async function play(game, build) {
             h("span", {}, `${Math.round((game.zoom ?? 1) * 100)}%`),
             h("button", { className: "chip", ariaLabel: "Bigger", onclick: () => zoom(0.1) }, "A+"),
           ),
+          h("button", { className: "item", onclick: () => fontSheet(game, () => (look(), draw())) }, h("span", { className: "grow" }, "Font"), h("span", { className: "sub" }, fontName(game))),
           h(
             "label",
             { className: "item" },
