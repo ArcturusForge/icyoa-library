@@ -17,12 +17,26 @@ const isPage = (text) => /^\s*(<!--[\s\S]*?-->\s*)?<(!doctype|html|head)/i.test(
 // Safari asks for permission with a small bubble, and only gives text. Copy in the share menu copies
 // a file, which at most arrives by pasting in a box. What gets pasted is never shown, because drawing
 // that much text is slow.
+async function everythingCopied() {
+  if (!navigator.clipboard.read) return navigator.clipboard.readText();
+  const texts = [];
+  for (const item of await navigator.clipboard.read()) {
+    // Plain text first. Anything else is only of use when it is text as well, like a copied JSON file.
+    for (const type of [...item.types].sort((a, b) => (b === "text/plain") - (a === "text/plain"))) {
+      if (/^image\//.test(type) || type === "text/uri-list") continue;
+      const text = await item.getType(type).then((blob) => blob.text()).catch(() => "");
+      if (text.trim()) texts.push(text);
+    }
+  }
+  return texts.find((text) => parseProject(text)) ?? texts[0] ?? "";
+}
+
 async function readClipboard() {
   let hint = "Hold in the box and choose Paste.";
   try {
-    const text = await navigator.clipboard.readText();
+    const text = await everythingCopied();
     if (text.trim()) return text;
-    hint = "What you copied is a file, not text. Hold in the box and choose Paste. If Paste isn't there, your device doesn't allow that: use Save to Files instead of Copy, and choose the file here.";
+    hint = "You copied a file, and your device doesn't hand those to web apps. Use Save to Files instead of Copy, or the copy shortcut. You can also try holding in this box and choosing Paste.";
   } catch {
     // Not allowed, or not possible here
   }
