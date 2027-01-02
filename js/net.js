@@ -67,6 +67,22 @@ export async function load(url, options = {}) {
   return attempt(address.href, options);
 }
 
+// Whether a relay answers and can read Neocities. Gives the reason when it can't.
+export async function tryRelay(address) {
+  const test = new URL(address);
+  test.searchParams.set("url", "https://neocities.org/");
+  let response;
+  try {
+    response = await fetch(test, { credentials: "omit", referrerPolicy: "no-referrer" });
+  } catch {
+    return "Nothing answers at that address, or it isn't set up for this app";
+  }
+  if (response.ok) return undefined;
+  const reason = (await response.text().catch(() => "")).slice(0, 80);
+  if (reason === "Wrong key") return "The relay has a different key";
+  return `The relay answered with error ${response.status}${/^[\w ']+$/.test(reason) ? `: ${reason}` : ""}`;
+}
+
 export async function loadText(url, options) {
   return (await load(url, options)).text();
 }

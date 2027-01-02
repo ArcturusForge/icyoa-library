@@ -22,7 +22,7 @@ Open https://arcturusforge.github.io/icyoa-library/ and then
 ## Limits
 
 - Only ICYOAs made with Interactive CYOA Creator, ICC Plus or something compatible can be downloaded. Custom made ones open online.
-- Neocities doesn't let apps download from it. For most of those ICYOAs the app gets a [saved copy](https://archive.org/details/CYOAZipArchive) from the Internet Archive, which can be older than the one online. For the rest, bring the file in yourself or set up a [relay](relay/README.md).
+- Neocities doesn't let apps download from it. For most of those ICYOAs the app gets a [saved copy](https://archive.org/details/CYOAZipArchive) from the Internet Archive, which can be older than the one online. For the rest, the app shows how to hand over the file yourself, or you set up a [relay](relay/README.md) once and they download like all others.
 - Music from YouTube and fonts from Google need a connection.
 
 Everything is saved on the device. Nothing is sent anywhere, apart from requests for the catalogue and for what you open.

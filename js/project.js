@@ -1,5 +1,5 @@
 // Finding the project in an ICYOA, and the files that it uses.
-import { BlockedError, HttpError, loadText } from "./net.js";
+import { BlockedError, ConnectionError, HttpError, loadText } from "./net.js";
 
 export const isProject = (data) =>
   Boolean(data) && typeof data === "object" && Array.isArray(data.rows) && data.rows.length > 0;
@@ -61,7 +61,7 @@ export async function findProject(address, { signal, onProgress } = {}) {
       return await loadText(url, { signal });
     } catch (error) {
       if (error instanceof HttpError && error.status >= 400 && error.status < 500) return undefined;
-      if (error instanceof BlockedError) failure ??= error;
+      if (error instanceof BlockedError || error instanceof ConnectionError) failure ??= error;
       else if (!(error instanceof TypeError)) throw error;
       return undefined;
     }

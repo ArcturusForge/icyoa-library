@@ -1,0 +1,13 @@
+{
+  "name": "icyoa-relay",
+  "private": true,
+  "type": "module",
+  "scripts": { "deploy": "wrangler deploy" },
+  "devDependencies": { "wrangler": "^4.0.0" },
+  "cloudflare": {
+    "bindings": {
+      "KEY": { "description": "Paste the key that the ICYOA Library app gave you." },
+      "APP": { "description": "The address of the app, without a path." }
+    }
+  }
+}

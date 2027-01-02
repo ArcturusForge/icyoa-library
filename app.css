@@ -108,6 +108,11 @@ select.chip { appearance: none; -webkit-appearance: none; }
 .slide.near .words { display: none; }
 .slide.near .stage { display: block; overflow: auto; overscroll-behavior: contain; }
 .slide.near img { height: auto; max-width: none; margin: auto; cursor: zoom-out; }
+.steps { margin: 0; padding-left: 22px; display: grid; gap: 14px; }
+.steps li { padding-left: 4px; }
+.steps li > * + * { margin-top: 6px; }
+a.chip { display: inline-block; color: inherit; text-decoration: none; }
+a.chip.on { color: var(--on-pick); }
 .preview { display: block; width: 100%; border-radius: 12px; }
 
 .list { background: var(--card); border-radius: 14px; margin: 8px 0 22px; }

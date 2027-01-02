@@ -5,10 +5,10 @@ import * as db from "./db.js";
 import * as downloads from "./download.js";
 import { attachFile, importFiles, makeBackup } from "./files.js";
 import * as library from "./library.js";
-import { canRead, isOpen, setRelay } from "./net.js";
+import { canRead, isOpen, setRelay, tryRelay } from "./net.js";
 import { buildsSheet, play, readPages } from "./player.js";
 import * as selecting from "./selecting.js";
-import { ago, ask, bytes, h, icon, iconButton, keepImages, keyed, saveFile, sheet, toast } from "./ui.js";
+import { ago, ask, bytes, copy, h, icon, iconButton, keepImages, keyed, saveFile, sheet, toast } from "./ui.js";
 
 const view = document.getElementById("view");
 const settings = {
@@ -274,7 +274,7 @@ function itemTile(item) {
     { className: "tile", onclick: () => showItem(item) },
     cover(item, item.image && catalog.fileUrl(item, item.image), h("div", { className: "mark" }, game
       ? h("span", { className: "ok" }, library.isReady(game) ? "Offline" : "In library")
-      : !mightSave(item) && h("span", {}, "Online only"))),
+      : !mightSave(item) && h("span", {}, item.icc ? "By hand" : "Online only"))),
     h("h2", {}, item.title),
     h("p", { className: "sub" }, [item.source === "cafe" && `♥ ${item.likes}`, item.author].filter(Boolean).join(" · ")),
   );
@@ -460,6 +460,12 @@ function showItem(item) {
         close();
         showGame(game);
       } }, icon("download"), "Download"),
+      !mightSave(item) && item.icc && h("button", { className: "button main", onclick: async () => {
+        const game = await library.addFromCatalog(item);
+        close();
+        showGame(game);
+        sheet("Download by hand", (closeGuide) => byHand(game, closeGuide));
+      } }, icon("download"), "Get by hand"),
       h("button", { className: "button", onclick: async () => {
         await library.addFromCatalog(item);
         toast("Added to your library");
@@ -469,8 +475,8 @@ function showItem(item) {
     about(item.about),
     tagChips(item.tags, close),
     mightSave(item) && !canSave(item) && h("p", { className: "sub" }, "This one is on a site of its own, which may not allow downloads."),
-    !mightSave(item) && h("p", { className: "sub" }, item.icc ? "This one has no saved copy, so it can only be played online." : "This one is custom made, so it can only be played online."),
-    h("button", { className: `button ${canSave(item) ? "" : "main"}`, onclick: () => openOnline(item.kind === "images" ? catalog.pageUrl(item) : item.url || catalog.pageUrl(item)) }, "Play online"),
+    !mightSave(item) && h("p", { className: "sub" }, item.icc ? "This site doesn't let apps download, and there is no saved copy. You can hand over its file yourself, which takes a few taps." : "This one is custom made, so it can only be played online."),
+    h("button", { className: `button ${canSave(item) || (item.icc && !mightSave(item)) ? "" : "main"}`, onclick: () => openOnline(item.kind === "images" ? catalog.pageUrl(item) : item.url || catalog.pageUrl(item)) }, "Play online"),
     (item.source === "cafe" || item.post) && h("button", { className: "button", onclick: () => openOnline(catalog.pageUrl(item)) }, item.source === "cafe" ? "Comments on cyoa.cafe" : "Original post"),
     like.length > 0 && h("h3", {}, "Similar"),
     like.length > 0 && h("div", { className: "strip" }, like.map(itemTile)),
@@ -561,21 +567,27 @@ function showGame(game) {
   });
 }
 
-function blockedHelp(game) {
-  return h(
-    "div",
-    { className: "notice" },
-    h("p", {}, "This site doesn't let other apps download its files. You can still play it online, or bring the file in yourself:"),
-    h("p", { className: "sub" }, "Open the link below in Safari, tap Share, then Save to Files. After that choose it here, and the pictures are fetched for you."),
-    h(
-      "div",
-      { className: "chips" },
-      h("button", { className: "chip", onclick: () => openOnline(new URL("project.json", game.url.endsWith("/") || /\.\w+$/.test(game.url) ? game.url : `${game.url}/`).href) }, "Open project.json"),
-      h("button", { className: "chip on", onclick: () => pickFiles(game) }, "Choose file"),
-      h("button", { className: "chip", onclick: relaySheet }, "Set up a relay"),
-    ),
-  );
+// The file that holds a whole ICYOA, for most of them
+function projectAddress(game) {
+  const url = new URL(game.url);
+  url.hash = url.search = "";
+  if (/\.json$/i.test(url.pathname)) return url.href;
+  if (!url.pathname.endsWith("/") && !/\.\w+$/.test(url.pathname)) url.pathname += "/";
+  return new URL("project.json", url).href;
 }
+
+const byHand = (game, done) => [
+  h("p", {}, "This site only shows its files to people, not to apps. So open the file yourself and hand it over. The pictures are then fetched for you."),
+  h("ol", { className: "steps" },
+    h("li", {}, h("a", { className: "chip on", href: projectAddress(game), target: "_blank", rel: "noopener" }, "Open project.json"), h("p", { className: "sub" }, "A page full of text opens. Big ones take a moment.")),
+    h("li", {}, h("p", {}, "Tap Share, then Save to Files"), h("p", { className: "sub" }, "Or hold the button above and choose Download Linked File, if your device offers that.")),
+    h("li", {}, h("button", { className: "chip on", onclick: () => pickFiles(game, done) }, "Choose the saved file")),
+  ),
+  h("p", { className: "sub" }, "Page not found? Then this one keeps its project somewhere else, and only a relay can get it."),
+  h("button", { className: "chip", style: "justify-self:start", onclick: relaySheet }, "Set up a relay, so this goes by itself"),
+];
+
+const blockedHelp = (game) => h("div", { className: "notice" }, ...byHand(game));
 
 function editSheet(game) {
   sheet("Edit details", (close) => {
@@ -609,7 +621,7 @@ function editSheet(game) {
 }
 
 // Adding by link or file
-function pickFiles(game) {
+function pickFiles(game, done) {
   const input = h("input", { type: "file", multiple: !game, hidden: true, onchange: async () => {
     input.remove();
     if (input.files.length === 0) return;
@@ -618,6 +630,7 @@ function pickFiles(game) {
     try {
       if (game && !/\.zip$/i.test(input.files[0].name)) {
         await attachFile(game, input.files[0]);
+        done?.();
         return toast("Ready to play");
       }
       const { added, failed } = await importFiles(input.files);
@@ -724,21 +737,46 @@ function downloadsScreen() {
 }
 
 // Settings
-function relaySheet() {
+const SETUP = "https://deploy.workers.cloudflare.com/?url=https://github.com/ArcturusForge/icyoa-library/tree/main/relay";
+
+async function relaySheet() {
+  // Kept, so it's still the same after setting up the relay in another app
+  const known = /[?&]key=([^&]+)/.exec(settings.relay)?.[1];
+  if (known && known !== settings.relayKey) await set({ relayKey: decodeURIComponent(known) });
+  if (!settings.relayKey) await set({ relayKey: [...crypto.getRandomValues(new Uint8Array(20))].map((n) => n.toString(36).padStart(2, "0")).join("") });
   sheet("Relay", (close) => {
-    const input = h("input", { className: "field", type: "url", placeholder: "https://name.workers.dev/?key=…", ariaLabel: "Relay address", value: settings.relay, autocapitalize: "off" });
+    const input = h("input", { className: "field", type: "url", placeholder: "https://icyoa-relay.name.workers.dev", ariaLabel: "Relay address", value: settings.relay.replace(/[?&]key=.*$/, ""), autocapitalize: "off" });
+    const save = h("button", { className: "button main", onclick: async () => {
+      let value = input.value.trim();
+      if (value) {
+        try {
+          const url = new URL(/^https?:\/\//i.test(value) ? value : `https://${value}`);
+          if (url.protocol !== "https:") return toast("The address has to start with https://");
+          if (!url.searchParams.get("key")) url.searchParams.set("key", settings.relayKey);
+          value = url.href;
+        } catch {
+          return toast("That isn't an address");
+        }
+        save.disabled = true;
+        const problem = await tryRelay(value);
+        save.disabled = false;
+        if (problem) return toast(problem);
+      }
+      await set({ relay: value });
+      setRelay(value);
+      toast(value ? "The relay works" : "Relay removed");
+      close();
+      return draw();
+    } }, "Test and save");
     return [
-      h("p", {}, "Neocities and some other sites don't let apps read their files. A relay is a tiny free server of your own that fetches them for you."),
-      h("p", { className: "sub" }, "Setting one up takes a few minutes on a Cloudflare account. The steps are in the relay folder of this app's repository."),
-      input,
-      h("button", { className: "button main", onclick: async () => {
-        const value = input.value.trim();
-        if (value && !/^https:\/\//.test(value)) return toast("The address has to start with https://");
-        await set({ relay: value });
-        setRelay(value);
-        toast(value ? "Relay saved" : "Relay removed");
-        return close();
-      } }, "Save"),
+      h("p", {}, "With a relay, ICYOAs on Neocities and other closed sites download by themselves. It is a tiny server of your own that fetches their files for this app."),
+      h("p", { className: "sub" }, "It takes a few minutes, once. You need a free Cloudflare account and a GitHub account."),
+      h("ol", { className: "steps" },
+        h("li", {}, h("button", { className: "chip on", onclick: () => copy(settings.relayKey, "Key copied") }, "Copy your key"), h("p", { className: "sub" }, "It keeps others from using your relay.")),
+        h("li", {}, h("a", { className: "chip on", href: SETUP, target: "_blank", rel: "noopener" }, "Set up on Cloudflare"), h("p", { className: "sub" }, "Paste the key where it asks for KEY, and leave the rest as it is.")),
+        h("li", {}, h("p", {}, "Paste the address it gives you"), input),
+      ),
+      save,
     ];
   });
 }
